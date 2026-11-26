@@ -42,6 +42,10 @@ type Options struct {
 	// embedders). Called before the session is mutated, so a save failure
 	// leaves the running session untouched.
 	SaveDisabledTools func(disabled []string) error
+	// WebSearch is the optional web search tool added to every session. Nil
+	// disables it. The instance is shared, so it must be safe for concurrent
+	// use; WebSearchTool is.
+	WebSearch tools.Tool
 }
 
 // Manager owns the set of live server sessions. All methods are safe for
@@ -199,6 +203,9 @@ func (m *Manager) Resume(connID, sessionID string) (*ServerSession, error) {
 // shell tools.
 func (m *Manager) newBase(cwd string, cfg func() agent.Config) *tools.Registry {
 	reg := tools.DefaultRegistry(cwd)
+	if m.opts.WebSearch != nil {
+		reg.Add(m.opts.WebSearch)
+	}
 	reg.Add(subagent.New(
 		subagent.WithCwd(cwd),
 		subagent.WithBase(cfg),

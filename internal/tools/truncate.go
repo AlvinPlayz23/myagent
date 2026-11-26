@@ -1,8 +1,9 @@
-// Package tools implements the four core tools (read, write, edit, bash).
+// Package tools implements the core tools (read, write, edit, bash) plus the
+// optional websearch tool.
 //
-// Ported from pi packages/coding-agent/src/core/tools/. Tool names,
-// descriptions, and JSON schemas are copied verbatim because models are
-// RL-trained on them.
+// The core tools are ported from pi packages/coding-agent/src/core/tools/;
+// their names, descriptions, and JSON schemas are copied verbatim because
+// models are RL-trained on them.
 package tools
 
 import (
@@ -19,17 +20,17 @@ const (
 
 // TruncationResult mirrors pi's TruncationResult.
 type TruncationResult struct {
-	Content              string
-	Truncated            bool
-	TruncatedBy          string // "lines" | "bytes" | ""
-	TotalLines           int
-	TotalBytes           int
-	OutputLines          int
-	OutputBytes          int
-	LastLinePartial      bool
+	Content               string
+	Truncated             bool
+	TruncatedBy           string // "lines" | "bytes" | ""
+	TotalLines            int
+	TotalBytes            int
+	OutputLines           int
+	OutputBytes           int
+	LastLinePartial       bool
 	FirstLineExceedsLimit bool
-	MaxLines             int
-	MaxBytes             int
+	MaxLines              int
+	MaxBytes              int
 }
 
 // FormatSize renders bytes as a human-readable size. Ported from pi formatSize.

@@ -131,7 +131,7 @@ A tool is a shell command template. The model fills in the arguments, `myagent` 
 
 | Field | Required | Rules |
 | ----- | -------- | ----- |
-| `name` | yes | Lowercase letters, digits, `-`. Must start with a letter/digit, max 32 chars. Can't be `read`, `write`, `edit`, or `bash`. |
+| `name` | yes | Lowercase letters, digits, `-`. Must start with a letter/digit, max 32 chars. Can't be `read`, `write`, `edit`, `bash`, or `websearch`. |
 | `description` | yes | Plain text. Shown to the model and in help. |
 | `parameters` | yes | JSON Schema object, `type: "object"`. Stick to `string` / `number` / `boolean` properties for now. |
 | `command` | yes | Shell string. Use `{{.argName}}` for args (see below). Non-empty. |
@@ -195,7 +195,7 @@ A profile filters which tools the model sees, appends extra instructions to the 
 | ----- | -------- | ----- |
 | `name` | yes | Same charset/length as tools. `plan` is just a convention, not special — but naming one `plan` enables the `/plan` shortcut below. |
 | `description` | yes | Shown in the `/profile` picker. |
-| `tools` | no | Allowlist of built-ins (`read`, `write`, `edit`, `bash`) plus your plugin tool names. Omitted = all tools. Unknown names are skipped with a warning; the profile is kept. |
+| `tools` | no | Allowlist of built-ins (`read`, `write`, `edit`, `bash`, and `websearch` when enabled) plus your plugin tool names. Omitted = all tools. Unknown names are skipped with a warning; the profile is kept. |
 | `bashDeny` | no | Up to 20 regexes, each ≤ 200 chars, must compile. Checked against `bash` and plugin-tool commands *before* exec — a match blocks with an error, without running anything. |
 | `instructions` | no | Appended to the system prompt under a `Mode instructions:` heading. Max 4000 chars. |
 | `provider` | no | Currently ignored (warning at startup); profile keeps tools/instructions/effort. |
@@ -242,7 +242,7 @@ If your entry doesn't show up, check this first — it's almost always one of th
 
 - File isn't valid JSON.
 - `name` has uppercase, underscores, spaces, or is over 32 chars (`/log` counts the `/`).
-- Tool `name` is `read` / `write` / `edit` / `bash`; command `name` is a built-in like `/help`.
+- Tool `name` is `read` / `write` / `edit` / `bash` / `websearch`; command `name` is a built-in like `/help`.
 - Tool `parameters` is missing or `type` isn't `"object"`.
 - `command` / `prompt` / `run` is empty, or both `prompt` and `run` are set (or neither).
 - Template references something undeclared: tools allow declared params + `{{.cwd}}` + `{{.sessionId}}`; commands allow `{{$args}}` + `{{.cwd}}`.

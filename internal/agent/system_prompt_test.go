@@ -149,6 +149,23 @@ func TestBuildSystemPromptFullRegistryKeepsAllCapabilities(t *testing.T) {
 	}
 }
 
+func TestBuildSystemPromptWebSearch(t *testing.T) {
+	reg := tools.NewRegistry(stubPromptTool{"read"}, stubPromptTool{"websearch"})
+	prompt := BuildSystemPrompt(reg, t.TempDir())
+	for _, want := range []string{"- websearch:", "searching the web", "Use websearch"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, prompt)
+		}
+	}
+
+	prompt = BuildSystemPrompt(reg.Without([]string{"websearch"}), t.TempDir())
+	for _, leak := range []string{"- websearch:", "searching the web", "Use websearch"} {
+		if strings.Contains(prompt, leak) {
+			t.Fatalf("prompt leaks disabled websearch %q:\n%s", leak, prompt)
+		}
+	}
+}
+
 func TestBuildSystemPromptEmptyRegistryHasNoToolsMessage(t *testing.T) {
 	prompt := BuildSystemPrompt(tools.NewRegistry(), t.TempDir())
 	if !strings.Contains(prompt, "no tools enabled") {

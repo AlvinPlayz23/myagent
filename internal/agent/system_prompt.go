@@ -21,17 +21,18 @@ const (
 )
 
 // toolSnippets are the one-line "Available tools" descriptions. Adapted from pi
-// promptSnippet values for the four core tools.
+// promptSnippet values for the core tools and websearch.
 var toolSnippets = map[string]string{
-	"read":  "Read file contents (supports offset/limit for large files)",
-	"write": "Create or overwrite a file",
-	"edit":  "Edit a file using exact text replacement",
-	"bash":  "Execute shell commands (ls, rg, find, etc.). For code search use rg, not bare grep -r.",
+	"read":      "Read file contents (supports offset/limit for large files)",
+	"write":     "Create or overwrite a file",
+	"edit":      "Edit a file using exact text replacement",
+	"bash":      "Execute shell commands (ls, rg, find, etc.). For code search use rg, not bare grep -r.",
+	"websearch": "Search the web for current information (returns titles, URLs, and excerpts)",
 }
 
 // BuildSystemPrompt constructs the system prompt for a session. Adapted from pi
 // buildSystemPrompt (packages/coding-agent/src/core/system-prompt.ts), trimmed
-// to myagent's four core tools.
+// to myagent's core tools plus the optional websearch tool.
 //
 // The intro sentence and the "Available tools" list are both derived from reg,
 // so they can never disagree: disabling a tool removes it from the list, the
@@ -87,8 +88,8 @@ func BuildSystemPrompt(reg *tools.Registry, cwd string, disabled ...string) stri
 
 // capabilitySentence describes what the assistant can do, derived only from
 // the enabled tools so the intro can never advertise a disabled capability.
-// The mapping covers the four core tools; plugin ShellTools are described
-// generically with their names so they appear without hardcoding.
+// The mapping covers the core tools and websearch; plugin ShellTools are
+// described generically with their names so they appear without hardcoding.
 func capabilitySentence(reg *tools.Registry) string {
 	tools := reg.All()
 	if len(tools) == 0 {
@@ -113,6 +114,8 @@ func capabilitySentence(reg *tools.Registry) string {
 			add("editing code")
 		case "write":
 			add("writing new files")
+		case "websearch":
+			add("searching the web")
 		default:
 			plugins = append(plugins, t.Name())
 		}
@@ -249,6 +252,9 @@ func buildGuidelines(enabled map[string]bool) string {
 	}
 	if enabled["write"] || enabled["edit"] {
 		g = append(g, "- Prefer edit for targeted changes and write only when creating or fully replacing a file")
+	}
+	if enabled["websearch"] {
+		g = append(g, "- Use websearch for current information beyond your knowledge cutoff, and cite the result URLs")
 	}
 	g = append(g, "- Be concise in your responses", "- Show file paths clearly when working with files")
 	return strings.Join(g, "\n")

@@ -54,6 +54,16 @@ func TestLoadBytesSkipsInvalid(t *testing.T) {
 	}
 }
 
+func TestLoadBytesRejectsWebSearchToolName(t *testing.T) {
+	b := LoadBytes([]byte(`{"tools":[{"name":"websearch","description":"d","parameters":{"type":"object"},"command":"x"}]}`), nil)
+	if len(b.Tools) != 0 {
+		t.Fatalf("websearch tool should be skipped: %+v", b.Tools)
+	}
+	if !strings.Contains(strings.Join(b.Warnings, "\n"), "built-in tool") {
+		t.Fatalf("missing built-in collision warning: %v", b.Warnings)
+	}
+}
+
 func TestEnabledKillSwitch(t *testing.T) {
 	b := LoadBytes([]byte(`{"enabled":false,"tools":[{"name":"a","description":"d","parameters":{"type":"object"},"command":"x"}]}`), nil)
 	if !b.Disabled || len(b.Tools) != 0 {

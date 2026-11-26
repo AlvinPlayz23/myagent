@@ -898,6 +898,8 @@ func (t *transcript) toolHeaderParts(b *block) (name, target string) {
 		// The prompt is a full task brief; show only a truncated one-line
 		// preview in the header.
 		return name, truncateDots(strings.Join(strings.Fields(arg("prompt")), " "), 100)
+	case "websearch":
+		return name, truncateDots(strings.Join(strings.Fields(arg("query")), " "), 100)
 	default:
 		if len(b.toolArgs) == 0 {
 			return name, ""

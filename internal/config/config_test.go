@@ -101,6 +101,33 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	}
 }
 
+func TestWebSearchConfigRoundTrip(t *testing.T) {
+	useTempDir(t)
+	cfg := testConfig()
+	if err := Save(cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	got, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got.WebSearch != nil {
+		t.Fatalf("absent websearch = %+v, want nil", got.WebSearch)
+	}
+
+	cfg.WebSearch = &WebSearchConfig{Provider: "tavily", APIKey: "tvly-test"}
+	if err := Save(cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	got, err = Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got.WebSearch == nil || got.WebSearch.Provider != "tavily" || got.WebSearch.APIKey != "tvly-test" {
+		t.Fatalf("websearch round-trip = %+v", got.WebSearch)
+	}
+}
+
 func TestResolveDefaultAndOverrides(t *testing.T) {
 	useTempDir(t)
 	cfg := testConfig()

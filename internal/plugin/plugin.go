@@ -22,17 +22,17 @@ import (
 
 // Limits from PLUGINS.md §3 / §6 / §10.
 const (
-	maxNameLen        = 32
-	defaultTimeoutMs  = 30000
-	minTimeoutMs      = 1000
-	maxTimeoutMs      = 120000
-	maxBashDeny       = 20
-	maxBashDenyLen    = 200
-	maxInstructions   = 4000
+	maxNameLen       = 32
+	defaultTimeoutMs = 30000
+	minTimeoutMs     = 1000
+	maxTimeoutMs     = 120000
+	maxBashDeny      = 20
+	maxBashDenyLen   = 200
+	maxInstructions  = 4000
 )
 
 // Built-in tool names (internal/tools/default.go).
-var builtinTools = map[string]bool{"read": true, "write": true, "edit": true, "bash": true}
+var builtinTools = map[string]bool{"read": true, "write": true, "edit": true, "bash": true, "websearch": true}
 
 // Built-in slash commands (internal/tui/commands.go commandItems).
 var builtinCommands = map[string]bool{

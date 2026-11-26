@@ -15,6 +15,7 @@ import (
 	"github.com/AlvinPlayz23/myagent/internal/config"
 	"github.com/AlvinPlayz23/myagent/internal/llm"
 	"github.com/AlvinPlayz23/myagent/internal/session"
+	"github.com/AlvinPlayz23/myagent/internal/tools"
 	"github.com/AlvinPlayz23/myagent/internal/types"
 )
 
@@ -643,6 +644,38 @@ func TestToolCatalogListsRegistryTools(t *testing.T) {
 		if strings.TrimSpace(info.Description) == "" {
 			t.Errorf("tool %q has no description", info.Name)
 		}
+	}
+}
+
+func TestToolCatalogIncludesWebSearchWhenConfigured(t *testing.T) {
+	t.Setenv("MYAGENT_DIR", t.TempDir())
+	provider := &scriptedProvider{reply: "ok"}
+	webSearch, err := tools.NewWebSearchTool(tools.WebSearchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m := NewManager(ctx, Options{
+		Resolve: func(providerName, modelID string) (llm.Provider, llm.Model, error) {
+			return provider, llm.Model{ID: "test-model", Provider: "test"}, nil
+		},
+		DefaultCwd: t.TempDir(),
+		WebSearch:  webSearch,
+	})
+	defer m.Shutdown()
+
+	ss, err := m.Create("conn1", CreateParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	available, _, _, err := m.ToolCatalog("conn1", ss.ID())
+	if err != nil {
+		t.Fatalf("ToolCatalog: %v", err)
+	}
+	want := []string{"read", "write", "edit", "bash", "websearch", "subagent"}
+	if got := catalogNames(available); !reflect.DeepEqual(got, want) {
+		t.Fatalf("catalog = %v, want %v", got, want)
 	}
 }
 

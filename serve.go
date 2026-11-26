@@ -18,6 +18,7 @@ import (
 	"github.com/AlvinPlayz23/myagent/internal/plugin"
 	"github.com/AlvinPlayz23/myagent/internal/server/core"
 	"github.com/AlvinPlayz23/myagent/internal/server/ws"
+	"github.com/AlvinPlayz23/myagent/internal/tools"
 )
 
 // serveVersion is reported to clients in the server.hello notification.
@@ -127,6 +128,18 @@ func runServe(argv []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	var webSearch tools.Tool
+	if cfg.WebSearch != nil {
+		built, err := tools.NewWebSearchTool(tools.WebSearchOptions{
+			Provider: cfg.WebSearch.Provider,
+			APIKey:   cfg.WebSearch.APIKey,
+		})
+		if err != nil {
+			return err
+		}
+		webSearch = built
+	}
+
 	manager := core.NewManager(ctx, core.Options{
 		Resolve: func(providerName, modelID string) (llm.Provider, llm.Model, error) {
 			// Per-session overrides fall back to the serve-level flags, then
@@ -145,6 +158,7 @@ func runServe(argv []string) error {
 		NoPlugins:            noPlugins,
 		DefaultProfile:       profileFlag,
 		DefaultDisabledTools: cfg.DisabledTools,
+		WebSearch:            webSearch,
 		// Persist /tools choices to config.json so a deny list set from a
 		// client survives a restart without overwriting other settings.
 		SaveDisabledTools: func(disabled []string) error {

@@ -134,6 +134,7 @@ func TestToolHeaderParts(t *testing.T) {
 		{"write", map[string]any{"path": "d.go"}, "write", "d.go"},
 		{"bash", map[string]any{"command": "go build ./..."}, "$", "go build ./..."},
 		{"bash", map[string]any{"command": "one\ntwo"}, "$", "one …"},
+		{"websearch", map[string]any{"query": "latest go release"}, "websearch", "latest go release"},
 		{"grep", nil, "grep", ""},
 	}
 	for _, tc := range cases {

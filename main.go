@@ -216,6 +216,19 @@ func run(argv []string) error {
 	}
 
 	registry := tools.DefaultRegistry(cwd)
+	// Web search is opt-in through config.json so the model never reaches the
+	// network unless the user asked for it. Keyless Tavily still works with an
+	// empty websearch block.
+	if cfg.WebSearch != nil {
+		webSearch, err := tools.NewWebSearchTool(tools.WebSearchOptions{
+			Provider: cfg.WebSearch.Provider,
+			APIKey:   cfg.WebSearch.APIKey,
+		})
+		if err != nil {
+			return err
+		}
+		registry.Add(webSearch)
+	}
 	// The subagent tool reads the live parent config through SetBase; the
 	// frontend that owns that config installs it (print mode below, TUI in Run).
 	subagentTool := subagent.New(subagent.WithCwd(cwd), subagent.WithResolve(func(providerName, modelID string) (llm.Provider, llm.Model, error) {

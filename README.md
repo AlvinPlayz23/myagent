@@ -311,6 +311,35 @@ Built-in provider credentials are stored separately at
 `$MYAGENT_DIR/auth/providers.json`; they are not added to the custom provider
 map in `config.json`. Both credential files use restrictive permissions.
 
+### Web search (optional)
+
+The agent can search the web through Tavily. The tool is **off by default**; add
+a top-level `websearch` block to enable it. An empty block uses Tavily's keyless
+mode, which needs no account but is rate-limited:
+
+```json
+{
+  "websearch": {}
+}
+```
+
+For higher limits, set an API key either in the block or with `TAVILY_API_KEY`
+(the block wins). Setting the environment variable alone does not enable the
+tool:
+
+```json
+{
+  "websearch": { "provider": "tavily", "apiKey": "tvly-..." }
+}
+```
+
+Once enabled, `websearch` appears in `/tools` and in profiles like any other
+tool. Ask for current information in a prompt to use it:
+
+```text
+Find the latest Go release and summarize the changes with source links.
+```
+
 ### Retry on transient provider errors
 
 When a provider request fails with a transient error — a network/connection

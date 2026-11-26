@@ -83,6 +83,17 @@ type Config struct {
 	// DisabledTools lists tool names hidden from the model. Unknown names are
 	// ignored; new tools default to enabled, so this stays a deny list.
 	DisabledTools []string `json:"disabledTools,omitempty"`
+	// WebSearch enables the optional web search tool. A nil value keeps the
+	// tool disabled; an empty object enables keyless Tavily.
+	WebSearch *WebSearchConfig `json:"websearch,omitempty"`
+}
+
+// WebSearchConfig configures the optional web search tool. Provider defaults
+// to "tavily"; APIKey falls back to TAVILY_API_KEY. With neither an API key
+// nor the environment variable, Tavily's keyless mode is used.
+type WebSearchConfig struct {
+	Provider string `json:"provider,omitempty"`
+	APIKey   string `json:"apiKey,omitempty"`
 }
 
 // RetryConfig tunes automatic retries of transient provider failures. Omitted
