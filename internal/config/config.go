@@ -76,16 +76,96 @@ type Config struct {
 	Providers     map[string]ProviderConfig `json:"providers"`
 	DefaultModel  string                    `json:"default_model"`
 	DefaultEffort string                    `json:"default_effort,omitempty"`
-	Retry         *RetryConfig              `json:"retry,omitempty"`
-	WelcomeStyle  string                    `json:"welcomeStyle,omitempty"`
-	PromptStyle   string                    `json:"promptStyle,omitempty"`
-	Theme         string                    `json:"theme,omitempty"`
+	// ConfigVersion is the config schema version. It is written by this build
+	// and lets Load migrate configs created by older builds.
+	ConfigVersion int          `json:"config_version"`
+	Retry         *RetryConfig `json:"retry,omitempty"`
+	WelcomeStyle  string       `json:"welcomeStyle,omitempty"`
+	PromptStyle   string       `json:"promptStyle,omitempty"`
+	Theme         string       `json:"theme,omitempty"`
+	// ToolDisplay selects how consecutive tool calls appear in the transcript.
+	// Empty (or any unknown value) means grouped; "separate" shows every call.
+	ToolDisplay string `json:"toolDisplay,omitempty"`
+	// Animations gates the pending-tool spinner. Nil means enabled; an explicit
+	// false keeps it off (and is written back instead of dropped).
+	Animations *bool `json:"animations,omitempty"`
+	// UserAlign selects right-aligned chat bubbles ("right") or the classic
+	// full-width left card ("left"). Empty/unknown means right.
+	UserAlign string `json:"userAlign,omitempty"`
 	// DisabledTools lists tool names hidden from the model. Unknown names are
 	// ignored; new tools default to enabled, so this stays a deny list.
 	DisabledTools []string `json:"disabledTools,omitempty"`
-	// WebSearch enables the optional web search tool. A nil value keeps the
-	// tool disabled; an empty object enables keyless Tavily.
+	// WebSearch enables the optional web search tool. A nil value or JSON false
+	// keeps the tool disabled; an empty object enables keyless Tavily.
 	WebSearch *WebSearchConfig `json:"websearch,omitempty"`
+	// webSearchExplicitlyDisabled records an explicit false/null so Save writes
+	// the key back instead of dropping it as an omitted pointer.
+	webSearchExplicitlyDisabled bool
+}
+
+// UnmarshalJSON accepts both the object form and the boolean shorthand
+// "websearch": false. False or null disables the optional tool; an empty object
+// (or true) enables it with keyless Tavily.
+func (c *Config) UnmarshalJSON(data []byte) error {
+	type configAlias Config
+	aux := &struct {
+		*configAlias
+		WebSearch json.RawMessage `json:"websearch"`
+	}{configAlias: (*configAlias)(c)}
+	if err := json.Unmarshal(data, aux); err != nil {
+		return err
+	}
+
+	c.webSearchExplicitlyDisabled = false
+	if len(aux.WebSearch) > 0 {
+		switch strings.TrimSpace(string(aux.WebSearch)) {
+		case "false", "null":
+			c.webSearchExplicitlyDisabled = true
+		}
+	}
+	c.WebSearch = nil
+	if len(aux.WebSearch) == 0 {
+		return nil
+	}
+	var enabled bool
+	if err := json.Unmarshal(aux.WebSearch, &enabled); err == nil {
+		if enabled {
+			c.WebSearch = &WebSearchConfig{}
+		}
+		return nil
+	}
+	var webSearch *WebSearchConfig
+	if err := json.Unmarshal(aux.WebSearch, &webSearch); err != nil {
+		return fmt.Errorf("websearch: %w", err)
+	}
+	c.WebSearch = webSearch
+	return nil
+}
+
+// MarshalJSON preserves an explicit "websearch": false/null instead of
+// dropping the key when the tool is disabled.
+func (c Config) MarshalJSON() ([]byte, error) {
+	type configAlias Config
+	aux := struct {
+		configAlias
+		WebSearch json.RawMessage `json:"websearch,omitempty"`
+	}{configAlias: configAlias(c)}
+	if c.webSearchExplicitlyDisabled {
+		aux.WebSearch = json.RawMessage(`false`)
+	} else if c.WebSearch != nil {
+		value, err := json.Marshal(c.WebSearch)
+		if err != nil {
+			return nil, err
+		}
+		aux.WebSearch = value
+	}
+	return json.Marshal(aux)
+}
+
+// AnimationsEnabled reports whether TUI motion is on. Unset means on, so
+// existing configs keep their current behavior.
+func (c *Config) AnimationsEnabled() bool {
+	return c == nil || c.Animations == nil || *c.Animations
 }
 
 // WebSearchConfig configures the optional web search tool. Provider defaults
@@ -146,9 +226,17 @@ func Path() (string, error) {
 	return filepath.Join(dir, "config.json"), nil
 }
 
-// Load reads config.json. A missing file is not an error; first-run setup
-// determines whether a usable configuration must be created.
+// Load reads config.json, applying and persisting any pending schema migrations.
+// A missing file is not an error; first-run setup determines whether a usable
+// configuration must be created.
 func Load() (*Config, error) {
+	return load(true)
+}
+
+// load reads config.json. persistMigration is false for Update, where a failed
+// callback must leave the file untouched; a successful Update saves the
+// migrated config along with its own mutation.
+func load(persistMigration bool) (*Config, error) {
 	cfg := &Config{}
 	path, err := Path()
 	if err != nil {
@@ -157,8 +245,18 @@ func Load() (*Config, error) {
 	data, err := os.ReadFile(path)
 	switch {
 	case err == nil:
-		if err := json.Unmarshal(data, cfg); err != nil {
+		migrated, changed, err := migrateConfig(data)
+		if err != nil {
 			return nil, err
+		}
+		if err := json.Unmarshal(migrated, cfg); err != nil {
+			return nil, err
+		}
+		if changed && persistMigration {
+			// Persist the migrated shape so the migration runs only once.
+			if err := Save(cfg); err != nil {
+				return nil, err
+			}
 		}
 	case errors.Is(err, fs.ErrNotExist):
 		// no file
@@ -189,7 +287,7 @@ func Update(fn func(*Config) error) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, lock.Close()) }()
-	cfg, err := Load()
+	cfg, err := load(false)
 	if err != nil {
 		return err
 	}
@@ -315,6 +413,11 @@ func NeedsSetup() (bool, error) {
 // needed. The file is atomically replaced and stored with 0600 permissions.
 // It replaces the entire snapshot; use Update for live setting changes.
 func Save(cfg *Config) error {
+	// A config constructed in code has no schema version; stamp the current one
+	// so Load does not mistake it for a legacy file needing migration.
+	if cfg != nil && cfg.ConfigVersion == 0 {
+		cfg.ConfigVersion = CurrentConfigVersion
+	}
 	dir, err := Dir()
 	if err != nil {
 		return err

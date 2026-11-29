@@ -93,26 +93,26 @@ func TestThinkingRenderStates(t *testing.T) {
 	// Streaming state shows the live header.
 	tr.beginThinking()
 	tr.appendThinkingDelta("musing")
-	out := tr.render(80)
-	if !strings.Contains(out, "   ✻ Thinking…") || !strings.Contains(out, "   │ musing") {
+	out := ansi.Strip(tr.render(80))
+	if !strings.Contains(out, "   Thinking (reasoning..)") || !strings.Contains(out, "   ┊ musing") {
 		t.Fatalf("streaming render = %q", out)
 	}
 	tr.endThinking()
 
 	// Completed state flips the header.
-	out = tr.render(80)
-	if !strings.Contains(out, "   ✻ Thought") || !strings.Contains(out, "   │ musing") {
+	out = ansi.Strip(tr.render(80))
+	if !strings.Contains(out, "   Thought") || !strings.Contains(out, "   ┊ musing") {
 		t.Fatalf("completed render = %q", out)
 	}
 
-	// Long bodies collapse to a tail preview; ctrl+o expands them.
+	// Long bodies collapse to the first line; ctrl+o expands them.
 	long := strings.Repeat("line\n", 20) + "end"
 	tr.beginThinking()
 	tr.appendThinkingDelta(long)
 	tr.endThinking()
 	collapsed := tr.render(80)
-	if strings.Contains(collapsed, long) || !strings.Contains(collapsed, "ctrl+o to expand") {
-		t.Fatalf("collapsed render should preview the tail:\n%s", collapsed)
+	if strings.Contains(collapsed, "end") || !strings.Contains(collapsed, "click to expand") {
+		t.Fatalf("collapsed render should preview only the first line:\n%s", collapsed)
 	}
 	tr.toggleExpand()
 	expanded := tr.render(80)
@@ -135,7 +135,7 @@ func TestThinkingElapsedRendersDuration(t *testing.T) {
 		t.Fatalf("thinkTimed = %v, thinkDur = %v, want timed ~12s", b.thinkTimed, b.thinkDur)
 	}
 	plain := ansi.Strip(tr.render(80))
-	if !strings.Contains(plain, "✻ Thought · 12s") {
+	if !strings.Contains(plain, "Thought") || !strings.Contains(plain, "12s") {
 		t.Fatalf("completed header missing duration:\n%s", plain)
 	}
 }
@@ -151,7 +151,7 @@ func TestThinkingUntimedRendersPlainHeader(t *testing.T) {
 
 	plain := ansi.Strip(tr.render(80))
 	for line := range strings.Lines(plain) {
-		if strings.Contains(line, "✻") && strings.TrimSpace(line) != "✻ Thought" {
+		if strings.Contains(line, "Thought") && strings.TrimSpace(line) != "Thought" {
 			t.Fatalf("untimed header should be plain, got line %q", line)
 		}
 	}
@@ -174,7 +174,7 @@ func TestSeededThinkingRendersWithoutDuration(t *testing.T) {
 
 	plain := ansi.Strip(tr.render(80))
 	for line := range strings.Lines(plain) {
-		if strings.Contains(line, "✻") && strings.TrimSpace(line) != "✻ Thought" {
+		if strings.Contains(line, "Thought") && strings.TrimSpace(line) != "Thought" {
 			t.Fatalf("seeded header should be plain, got line %q", line)
 		}
 	}
@@ -219,7 +219,7 @@ func TestEndAssistantFinalizesThinkingOnMidReasoningAbort(t *testing.T) {
 	if strings.Contains(out, "Thinking\u2026") {
 		t.Fatalf("transcript still shows streaming header after end:\n%s", out)
 	}
-	if !strings.Contains(out, "\u273b Thought") || !strings.Contains(out, "half-finished reasoning") {
+	if !strings.Contains(out, "Thought") || !strings.Contains(out, "half-finished reasoning") {
 		t.Fatalf("completed thinking content missing:\n%s", out)
 	}
 }
@@ -262,7 +262,7 @@ func TestSeedTranscriptPreservesThinkingOrder(t *testing.T) {
 
 	// Seeded thinking is complete and renders with the Thought header.
 	out := tr.render(80)
-	if !strings.Contains(out, "✻ Thought") {
+	if !strings.Contains(out, "Thought") {
 		t.Fatalf("seeded thinking should be complete:\n%s", out)
 	}
 }
@@ -286,13 +286,12 @@ func TestThinkingStreamingHeaderShowsTokens(t *testing.T) {
 	if strings.Contains(plain, "tokens") || strings.Contains(plain, "token") {
 		t.Fatal("empty streaming header should not show tokens")
 	}
-	if !strings.Contains(plain, "✻ Thinking…") {
+	if !strings.Contains(plain, "Thinking") {
 		t.Fatal("empty streaming header missing Thinking")
 	}
 	tr.appendThinkingDelta("musing along, reasoning about the task at hand")
 	plain = ansi.Strip(tr.render(80))
-	want := "✻ Thinking… (12 tokens)"
-	if !strings.Contains(plain, want) {
+	if !strings.Contains(plain, "Thinking") || !strings.Contains(plain, "12 tokens") {
 		t.Fatal("streaming header missing token count")
 	}
 }
@@ -306,8 +305,120 @@ func TestThinkingCompletedHeaderHidesTokens(t *testing.T) {
 	if strings.Contains(plain, "tokens") || strings.Contains(plain, "(1 token)") {
 		t.Fatal("completed header should not show tokens")
 	}
-	if !strings.Contains(plain, "✻ Thought") {
+	if !strings.Contains(plain, "Thought") {
 		t.Fatal("completed header missing Thought")
+	}
+}
+
+// TestThinkingRailHighlightWalksWhileStreaming: live reasoning shows its body
+// so the rail highlight has rows to walk, one row at a time, without changing
+// the text layout. Finished reasoning folds down and stops animating.
+func TestThinkingRailHighlightWalksWhileStreaming(t *testing.T) {
+	tr := newThinkingTestTranscript()
+	tr.beginThinking()
+	tr.appendThinkingDelta("alpha\nbeta\ngamma\ndelta\n")
+
+	first := tr.render(80)
+	if !strings.Contains(ansi.Strip(first), "┊ gamma") || !strings.Contains(ansi.Strip(first), "┊ delta") {
+		t.Fatalf("live reasoning should show its whole body by default:\n%s", ansi.Strip(first))
+	}
+	tr.advanceThinkingRail()
+	tr.advanceThinkingRail()
+	second := tr.render(80)
+	if first == second {
+		t.Fatal("rail highlight did not move after two ticks")
+	}
+	if ansi.Strip(first) != ansi.Strip(second) {
+		t.Fatalf("highlight changed the text layout:\n%q\nvs\n%q", ansi.Strip(first), ansi.Strip(second))
+	}
+	if !strings.Contains(ansi.Strip(second), "┊ gamma") {
+		t.Fatalf("walking highlight dropped the reasoning body:\n%s", ansi.Strip(second))
+	}
+
+	tr.endThinking()
+	tr.advanceThinkingRail()
+	done := tr.render(80)
+	if strings.Contains(ansi.Strip(done), "┊ gamma") || !strings.Contains(ansi.Strip(done), "click to expand") {
+		t.Fatalf("completed reasoning should fold to its header:\n%s", ansi.Strip(done))
+	}
+	tr.advanceThinkingRail()
+	if again := tr.render(80); again != done {
+		t.Fatal("completed thinking still animates")
+	}
+}
+
+// TestThinkingLiveWindowTailsFourLines: a long streaming body keeps only its
+// newest four rows, so live reasoning scrolls through a fixed-height window.
+func TestThinkingLiveWindowTailsFourLines(t *testing.T) {
+	tr := newThinkingTestTranscript()
+	tr.beginThinking()
+	for _, word := range []string{"alpha", "bravo", "charlie", "delta", "echo", "foxtrot"} {
+		tr.appendThinkingDelta(word + "\n")
+	}
+	plain := ansi.Strip(tr.render(80))
+	for _, gone := range []string{"alpha", "bravo"} {
+		if strings.Contains(plain, "┊ "+gone) {
+			t.Fatalf("live window kept stale row %q:\n%s", gone, plain)
+		}
+	}
+	for _, kept := range []string{"charlie", "delta", "echo", "foxtrot"} {
+		if !strings.Contains(plain, "┊ "+kept) {
+			t.Fatalf("live window dropped row %q:\n%s", kept, plain)
+		}
+	}
+	rows := 0
+	for _, line := range strings.Split(plain, "\n") {
+		if strings.Contains(line, thoughtRail) {
+			rows++
+		}
+	}
+	if rows != liveThinkingLines {
+		t.Fatalf("live rail rows = %d, want %d:\n%s", rows, liveThinkingLines, plain)
+	}
+}
+
+// TestThinkingRailStaysConnectedThroughBlankRows: paragraph gaps inside the
+// reasoning keep their rail cell so the column reads as one unbroken line.
+func TestThinkingRailStaysConnectedThroughBlankRows(t *testing.T) {
+	tr := newThinkingTestTranscript()
+	tr.beginThinking()
+	tr.appendThinkingDelta("one\n\ntwo\n")
+	lines := strings.Split(strings.TrimRight(ansi.Strip(tr.render(80)), "\n"), "\n")
+	body := lines[1:]
+	if len(body) != 3 {
+		t.Fatalf("want 3 body rows, got %d:\n%s", len(body), strings.Join(lines, "\n"))
+	}
+	for _, line := range body {
+		if strings.Count(line, thoughtRail) != 1 {
+			t.Fatalf("blank reasoning row broke the rail: %q\n%s", line, strings.Join(lines, "\n"))
+		}
+	}
+	if body[1] != "   "+thoughtRail {
+		t.Fatalf("gap row should carry only the rail: %q", body[1])
+	}
+	if !strings.HasSuffix(body[2], "two") {
+		t.Fatalf("last reasoning row = %q", body[2])
+	}
+}
+
+// TestThinkingHeaderClickCollapsesLiveBody: a click on a streaming Thought
+// header folds the body away and keeps it folded as more deltas arrive.
+func TestThinkingHeaderClickCollapsesLiveBody(t *testing.T) {
+	tr := newThinkingTestTranscript()
+	tr.beginThinking()
+	tr.appendThinkingDelta("alpha\nbeta\n")
+	tr.toggleThinkingBlock(tr.blocks[0])
+	collapsed := ansi.Strip(tr.render(80))
+	if strings.Contains(collapsed, "beta") || !strings.Contains(collapsed, "click to expand") {
+		t.Fatalf("click should fold the live body:\n%s", collapsed)
+	}
+	tr.appendThinkingDelta("gamma\n")
+	if again := ansi.Strip(tr.render(80)); strings.Contains(again, "gamma") {
+		t.Fatalf("live body unfolded after new deltas:\n%s", again)
+	}
+	tr.toggleThinkingBlock(tr.blocks[0])
+	if reopened := ansi.Strip(tr.render(80)); !strings.Contains(reopened, "gamma") {
+		t.Fatalf("second click should reopen the live body:\n%s", reopened)
 	}
 }
 
@@ -316,8 +427,7 @@ func TestThinkingSingularToken(t *testing.T) {
 	tr.beginThinking()
 	tr.appendThinkingDelta("hi")
 	plain := ansi.Strip(tr.render(80))
-	want := "✻ Thinking… (1 token)"
-	if !strings.Contains(plain, want) {
+	if !strings.Contains(plain, "Thinking") || !strings.Contains(plain, "1 token") {
 		t.Fatal("want singular 1 token")
 	}
 }

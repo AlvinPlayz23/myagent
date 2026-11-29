@@ -239,6 +239,12 @@ func TestKitHomeWordmarkFitsPromptRegion(t *testing.T) {
 		if strings.Contains(view, "Start typing") || strings.Contains(view, "/resume") {
 			t.Fatal("home logo region includes obsolete menu")
 		}
+		if strings.Contains(view, "terminal coding agent") {
+			t.Fatal("home region should not carry the old tagline")
+		}
+	}
+	if view := ansi.Strip(m.KitWelcome(75, 8)); !strings.Contains(view, homeWordmarkArt[0]) {
+		t.Fatalf("wide home should show the block wordmark:\n%s", view)
 	}
 	m.disabledTools = []string{"bash"}
 	if view := ansi.Strip(m.KitWelcome(75, 8)); !strings.Contains(view, "Disabled tools: bash") {
@@ -246,19 +252,24 @@ func TestKitHomeWordmarkFitsPromptRegion(t *testing.T) {
 	}
 }
 
-func TestHomeWordmarkUsesCompactPixels(t *testing.T) {
+func TestHomeWordmarkUsesBlockFace(t *testing.T) {
 	m := newModel(nil, nil, nil, newTheme(), newMDRenderer(), "model", "")
-	rows := m.pixelWordmark()
-	if len(rows) != 4 {
-		t.Fatalf("pixel wordmark height = %d", len(rows))
+	rows := m.blockWordmark()
+	if len(rows) != 6 {
+		t.Fatalf("wordmark height = %d, want 6", len(rows))
 	}
 	text := ansi.Strip(strings.Join(rows, "\n"))
-	if !strings.Contains(text, "▀") || !strings.Contains(text, "▄") || !strings.Contains(text, "█") {
-		t.Fatal("wordmark should use packed pixel blocks")
+	if !strings.Contains(text, "█") {
+		t.Fatal("wordmark should use block glyphs")
+	}
+	// The face is deliberately rectilinear: half blocks would reintroduce the
+	// cut corners and staircased edges the block face replaces.
+	if strings.ContainsAny(text, "▀▄▌▐") {
+		t.Fatal("wordmark should only use full blocks")
 	}
 	for _, row := range rows {
-		if ansi.StringWidth(row) != 41 {
-			t.Fatalf("wordmark row width = %d", ansi.StringWidth(row))
+		if ansi.StringWidth(row) != homeMarkWidth() {
+			t.Fatalf("wordmark row width = %d, want %d", ansi.StringWidth(row), homeMarkWidth())
 		}
 	}
 	for _, choice := range welcomeChoices {

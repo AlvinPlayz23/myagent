@@ -219,11 +219,16 @@ func DefaultTokens() Tokens { return CurrentThemeTokens() }
 type theme struct {
 	tokens Tokens
 
-	userBlock       lipgloss.Style
-	queuedLabel     lipgloss.Style
-	toolPending     lipgloss.Style
-	toolSuccess     lipgloss.Style
-	toolError       lipgloss.Style
+	userBlock      lipgloss.Style
+	userBlockRight lipgloss.Style
+	queuedLabel    lipgloss.Style
+	toolPending    lipgloss.Style
+	toolSuccess    lipgloss.Style
+	toolError      lipgloss.Style
+	// thoughtRail is the faint dotted column for reasoning bodies. It is
+	// deliberately not the tool status glyph, so a thinking block never reads
+	// like a pending tool row.
+	thoughtRail     lipgloss.Style
 	diffMeta        lipgloss.Style
 	diffHunk        lipgloss.Style
 	diffAdd         lipgloss.Style
@@ -265,12 +270,26 @@ func (t *theme) TokenSet() Tokens { return t.tokens }
 // palette definition.
 func newTheme() *theme {
 	t := CurrentThemeTokens()
+	// Chat bubbles sit on a slightly darker surface than the raised card so
+	// they read as their own layer on wide terminals.
+	bubbleBg := newToken(
+		blendAdaptive(t.Background.Raised.Base.adaptive(StateBase), t.Background.Base.adaptive(StateBase), 0.55),
+		t.Background.Base.adaptive(StateBase),
+	)
 	return &theme{
 		tokens: t,
 		userBlock: lipgloss.NewStyle().
 			Background(t.Background.Raised.Base.Color()).
 			Foreground(t.Text.Base.Color()).
 			Border(lipgloss.NormalBorder(), false, false, false, true).
+			BorderLeftForeground(t.Agent(0).Color()).
+			Padding(0, 1),
+		// Right-aligned chat bubbles keep the accent rail on their left edge,
+		// like the classic card, but sit on a darker surface.
+		userBlockRight: lipgloss.NewStyle().
+			Background(bubbleBg.Color()).
+			Foreground(t.Text.Base.Color()).
+			Border(lipgloss.Border{Left: "┃"}, false, false, false, true).
 			BorderLeftForeground(t.Agent(0).Color()).
 			Padding(0, 1),
 		queuedLabel: lipgloss.NewStyle().Foreground(t.Text.Action.Secondary.Color()),
@@ -280,6 +299,7 @@ func newTheme() *theme {
 		toolPending: lipgloss.NewStyle().Foreground(t.Text.Feedback.Warning.Base.Color()),
 		toolSuccess: lipgloss.NewStyle().Foreground(t.Text.Feedback.Success.Base.Color()),
 		toolError:   lipgloss.NewStyle().Foreground(t.Text.Feedback.Error.Base.Color()),
+		thoughtRail: lipgloss.NewStyle().Foreground(t.Text.Faint.Color()),
 		diffMeta:    lipgloss.NewStyle().Foreground(t.Diff.Text.Context.Color()),
 		diffHunk:    lipgloss.NewStyle().Foreground(t.Diff.Text.HunkHeader.Color()),
 		diffAdd:     lipgloss.NewStyle().Foreground(t.Diff.Text.Added.Color()),

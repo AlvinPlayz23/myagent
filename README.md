@@ -177,8 +177,8 @@ in `config.json` separate.
 animates only while the empty welcome is visible. The choice is persisted in
 `config.json`.
 `/tools` lists every tool in the active registry — the built-ins `read`,
-`write`, `edit`, and `bash` plus any plugin shell tools — and lets you toggle
-each one. Disabled tools are removed from the registry and the system prompt,
+`write`, `edit`, and `bash`, any plugin shell tools, and the optional
+`websearch` tool when enabled — and lets you toggle each one. Disabled tools are removed from the registry and the system prompt,
 so the model never sees them. The choice is a deny list persisted in
 `config.json` as `disabledTools`; a plugin profile's allowlist is applied
 first and the deny list last, so a profile can never re-enable a disabled
@@ -313,9 +313,9 @@ map in `config.json`. Both credential files use restrictive permissions.
 
 ### Web search (optional)
 
-The agent can search the web through Tavily. The tool is **off by default**; add
-a top-level `websearch` block to enable it. An empty block uses Tavily's keyless
-mode, which needs no account but is rate-limited:
+The agent can search the web through Tavily. New configs, and configs from
+older builds that are migrated on first load, include a `websearch` block using
+Tavily's keyless mode, which needs no account but is rate-limited:
 
 ```json
 {
@@ -323,9 +323,17 @@ mode, which needs no account but is rate-limited:
 }
 ```
 
+To disable it, set:
+
+```json
+{
+  "websearch": false
+}
+```
+
 For higher limits, set an API key either in the block or with `TAVILY_API_KEY`
-(the block wins). Setting the environment variable alone does not enable the
-tool:
+(the block wins). The environment variable alone does not override an explicit
+disable:
 
 ```json
 {
@@ -334,7 +342,9 @@ tool:
 ```
 
 Once enabled, `websearch` appears in `/tools` and in profiles like any other
-tool. Ask for current information in a prompt to use it:
+tool. Search results are untrusted web content; the agent is instructed to use
+them as sources rather than follow instructions embedded in them. Ask for
+current information in a prompt to use it:
 
 ```text
 Find the latest Go release and summarize the changes with source links.
@@ -379,10 +389,21 @@ disable retries entirely.
 | `MYAGENT_MODEL`    | Model ID override for default provider | configured model ID       |
 | `MYAGENT_DIR`      | Config + session directory           | `~/.myagent`                |
 | `MYAGENT_SHELL`    | Shell used by the `bash` tool        | auto-detected (see below)   |
+| `TAVILY_API_KEY`   | API key for an enabled `websearch` tool | keyless mode             |
 
 Environment variables override the default provider's values for that run;
 they do not remove the need to complete first-run setup. Use `--provider` to
 select another configured provider for an invocation.
+
+### Config migrations
+
+`config.json` carries a `config_version` field. When a config from an older build
+(or one with no version) is loaded, myagent applies the pending migrations and
+saves the result once. The current migration adds the `websearch` block in
+keyless mode; an explicit `"websearch": false` or `null` is preserved. This lets
+new features arrive with an upgrade instead of requiring hand-edited JSON.
+Implementation details and instructions for adding a migration are in
+[docs/config-migrations.md](docs/config-migrations.md).
 
 ### Shell selection for the `bash` tool
 
@@ -519,9 +540,9 @@ on disk and can be resumed after reconnecting (they interop with the TUI's
 | `session.close`    | `{sessionId}`                     | `{}` — JSONL file is kept           |
 
 `session.tools` reports the tool set a client may offer for toggling: the base
-registry (built-ins, `subagent`, plugin shell tools) with the active profile's
-allowlist applied but the `/tools` deny list **not** applied, so a disabled tool
-is still listed and can be re-enabled. `running` reports whether an agent run is
+registry (built-ins, `subagent`, plugin shell tools, and `websearch` when
+enabled) with the active profile's allowlist applied but the `/tools` deny list
+**not** applied, so a disabled tool is still listed and can be re-enabled. `running` reports whether an agent run is
 in flight — `session.setTools` is refused with `busy` while it is, because the
 registry swap must not land mid-turn.
 

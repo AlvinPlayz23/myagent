@@ -16,6 +16,24 @@ import (
 // blockKind discriminates a transcript block.
 type blockKind int
 
+// toolContentIndent is the three-cell message indent plus the two-cell tool
+// icon column. Per-tool renderers share it so their bodies stay aligned with
+// the header and with each other.
+const toolContentIndent = 5
+
+// toolAnimFrames and toolAnimInterval drive the pending-tool braille spinner.
+// With animations disabled, pending rows keep the static │ marker instead.
+const toolAnimInterval = 80 * time.Millisecond
+
+// Chat-style user bubbles only appear on wide terminals. Below this width the
+// classic full-width left card is always used, regardless of the setting.
+const (
+	chatBubbleMinWidth = 100
+	chatBubbleMaxWidth = 76
+)
+
+var toolAnimFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
 const (
 	blockUser blockKind = iota
 	blockAssistant
@@ -58,7 +76,12 @@ type block struct {
 	toolTimed bool
 
 	// thinking fields
-	done bool // streaming finished (thinking blocks)
+	done      bool // streaming finished (thinking blocks)
+	thinkOpen bool // per-block expansion toggled by clicking the Thought header
+	// thinkUserSet records an explicit click, which overrides the default
+	// policy: a live block stays open so its rail highlight has rows to walk,
+	// and a finished one folds down to its header.
+	thinkUserSet bool
 	// thinkStart/thinkDur track elapsed reasoning time for the completed
 	// "✻ Thought for Ns" header. thinkTimed is false when the duration is
 	// unknown (e.g. resumed history), rendering a plain "✻ Thought".
@@ -69,6 +92,7 @@ type block struct {
 	// cache
 	cacheWidth  int
 	cacheExpand bool
+	cacheFrame  int // animation frame for pending rows; 0 for static blocks
 	cached      string
 	cacheValid  bool
 }
@@ -80,6 +104,21 @@ type transcript struct {
 	blocks   []*block
 	expanded bool // global collapse/expand for tool blocks (pi's ctrl+o)
 
+	// groupTools folds consecutive completed tool calls into one summary row.
+	// It is the "Grouped" /customize choice; "Separate" disables it (and the
+	// legacy read-only fold) so each call keeps its own state row.
+	groupTools bool
+
+	// userAlign switches wide terminals to chat-style right bubbles. Narrow
+	// terminals always keep the classic full-width left card.
+	userAlign userAlign
+
+	// animations gates the pending-tool braille spinner. Off keeps every
+	// block static so an idle transcript composes nothing.
+	animations bool
+	animFrame  int
+	animAccum  time.Duration
+
 	// showThinking controls whether thinking blocks are rendered at all.
 	// Thinking is still accumulated while hidden, so toggling it on reveals
 	// everything captured so far.
@@ -88,6 +127,11 @@ type transcript struct {
 	// streamingIdx points at the assistant block currently being streamed, or
 	// -1 when none.
 	streamingIdx int
+
+	// railFrame is the streaming reasoning highlight's step counter. The model
+	// tick advances it, and renderThinking takes it modulo the visible body rows
+	// so one rail cell walks down the column while reasoning streams.
+	railFrame int
 
 	// rev increments on every content/visibility mutation. The kit shell uses
 	// it to mark dirty once per event batch without touching the per-block
@@ -99,7 +143,95 @@ type transcript struct {
 func (t *transcript) touch() { t.rev++ }
 
 func newTranscript(th *theme, md *mdRenderer) *transcript {
-	return &transcript{th: th, md: md, streamingIdx: -1, showThinking: true}
+	return &transcript{th: th, md: md, streamingIdx: -1, showThinking: true, groupTools: true, animations: true, userAlign: userAlignRight}
+}
+
+// setGroupTools switches between grouped and separate tool display. A change
+// invalidates every block so the retained kit shell reflows its block runs.
+func (t *transcript) setGroupTools(group bool) {
+	if t.groupTools == group {
+		return
+	}
+	t.groupTools = group
+	t.invalidate()
+}
+
+// setUserAlign switches between chat-style right bubbles and the classic
+// left card, invalidating cached user blocks so the reflow is immediate.
+func (t *transcript) setUserAlign(align userAlign) {
+	if t.userAlign == align {
+		return
+	}
+	t.userAlign = align
+	t.invalidate()
+}
+
+// setAnimations toggles the pending-tool spinner. Turning motion off also
+// clears the accumulated frame so the static fallback paints immediately.
+func (t *transcript) setAnimations(on bool) {
+	if t.animations == on {
+		return
+	}
+	t.animations = on
+	t.animFrame = 0
+	t.animAccum = 0
+	t.invalidate()
+}
+
+// advanceAnimations advances the spinner clock only while a tool is pending.
+// A change bumps the transcript revision so the shell repaints, but the
+// per-block cache key keeps completed blocks byte-identical.
+func (t *transcript) advanceAnimations(d time.Duration) bool {
+	if !t.animations || d <= 0 {
+		return false
+	}
+	pending := false
+	for _, b := range t.blocks {
+		if b.kind == blockTool && !b.toolDone {
+			pending = true
+			break
+		}
+	}
+	if !pending {
+		return false
+	}
+	t.animAccum += d
+	if t.animAccum < toolAnimInterval {
+		return false
+	}
+	steps := int(t.animAccum / toolAnimInterval)
+	t.animAccum %= toolAnimInterval
+	t.animFrame = (t.animFrame + steps) % len(toolAnimFrames)
+	t.touch()
+	return true
+}
+
+// animationGlyph returns the current braille frame, used for mixed-tool groups
+// where no single tool icon can represent the whole run.
+func (t *transcript) animationGlyph() string {
+	if !t.animations || len(toolAnimFrames) == 0 {
+		return "│"
+	}
+	return toolAnimFrames[t.animFrame%len(toolAnimFrames)]
+}
+
+// animationGlyphFor returns the running glyph for one tool. With motion off it
+// falls back to the static pending marker.
+func (t *transcript) animationGlyphFor(name string) string {
+	if !t.animations {
+		return "│"
+	}
+	frames := toolMotionFrames(name)
+	if len(frames) == 0 {
+		return "│"
+	}
+	// Search sweeps are deliberately slower than the 80 ms tool clock: the
+	// shared frame advances three ticks before the ⌕ glyph changes.
+	ticks := 1
+	if name == "websearch" {
+		ticks = 3
+	}
+	return frames[(t.animFrame/ticks)%len(frames)]
 }
 
 // invalidate clears cached renders (e.g. on width change or expand toggle).
@@ -181,6 +313,7 @@ func (t *transcript) beginThinking() {
 			t.blocks = t.blocks[:t.streamingIdx]
 		}
 	}
+	t.railFrame = 0
 	t.blocks = append(t.blocks, &block{kind: blockThinking, thinkStart: time.Now(), thinkTimed: true})
 	t.streamingIdx = len(t.blocks) - 1
 }
@@ -361,11 +494,12 @@ func (t *transcript) render(width int) string {
 			continue
 		}
 		var out string
-		// Folding applies in the collapsed view only: ctrl+o restores the
-		// individual read blocks with their output previews.
-		if fold := t.foldReads(i); !t.expanded && fold != nil {
-			out = t.renderFoldedReads(fold)
-			i = fold.end
+		// Grouping applies in the collapsed view only: ctrl+o restores the
+		// individual tool blocks with their output previews. Reads of the same
+		// path stay separate, as they did in the old read-only fold.
+		if group := t.groupAt(i); group != nil {
+			out = t.renderToolGroup(group, width)
+			i = group.end
 		} else {
 			out = t.renderBlock(b, width)
 		}
@@ -379,7 +513,13 @@ func (t *transcript) render(width int) string {
 }
 
 func (t *transcript) renderBlock(b *block, width int) string {
-	if b.cacheValid && b.cacheWidth == width && b.cacheExpand == t.expanded {
+	// Only pending tool rows carry the animation frame in their cache key;
+	// completed blocks stay cached across spinner ticks.
+	frame := 0
+	if t.animations && b.kind == blockTool && !b.toolDone {
+		frame = t.animFrame
+	}
+	if b.cacheValid && b.cacheWidth == width && b.cacheExpand == t.expanded && b.cacheFrame == frame {
 		return b.cached
 	}
 	var out string
@@ -387,8 +527,26 @@ func (t *transcript) renderBlock(b *block, width int) string {
 	case blockUser:
 		// User messages are plain text, not markdown. Glamour emits ANSI style
 		// resets which can override the userBlock background behind the text.
-		// Keep the inner text cell stable for mouse selection while adding the
-		// raised, left-rail card treatment.
+		// Keep the inner text cell stable for mouse selection.
+		if t.userAlign == userAlignRight && width >= chatBubbleMinWidth {
+			// A chat-app bubble: sized to its content, capped at ~2/3 of the
+			// viewport, then pushed to the right edge.
+			maxBubble := min(chatBubbleMaxWidth, min(width-6, max(24, (width*2)/3)))
+			contentWidth := 0
+			for _, line := range strings.Split(b.text, "\n") {
+				if n := utf8.RuneCountInString(line); n > contentWidth {
+					contentWidth = n
+				}
+			}
+			cardW := min(maxBubble, max(10, contentWidth+3))
+			body := strings.TrimRight(wrapPlain(b.text, max(1, cardW-3)), "\n")
+			card := t.th.userBlockRight.Width(cardW).Render(body)
+			// Leave breathing room on the right: the bubble sits right of
+			// centre without hugging the terminal edge.
+			gap := max(4, width/6)
+			out = prefixLines(card, strings.Repeat(" ", max(0, width-gap-lipgloss.Width(card))))
+			break
+		}
 		body := strings.TrimRight(wrapPlain(b.text, max(1, width-3)), "\n")
 		card := t.th.userBlock.
 			Border(lipgloss.Border{Left: "┃"}, false, false, false, true).
@@ -414,6 +572,7 @@ func (t *transcript) renderBlock(b *block, width int) string {
 	b.cached = out
 	b.cacheWidth = width
 	b.cacheExpand = t.expanded
+	b.cacheFrame = frame
 	b.cacheValid = true
 	return out
 }
@@ -440,27 +599,32 @@ func (t *transcript) renderNotice(b *block, width int) string {
 // renderTool renders a status row, dim completion metadata, and an optional
 // preview or full output under the two-cell icon column.
 func (t *transcript) renderTool(b *block, width int) string {
+	view := toolRendererFor(b.toolName)
 	statusStyle := t.th.toolPending
 	status := "│"
 	switch {
 	case !b.toolDone:
 		statusStyle = t.th.toolPending
+		status = t.animationGlyphFor(b.toolName)
 	case b.toolErr:
 		statusStyle = t.th.toolError
 		status = "✗"
 	default:
 		statusStyle = t.th.toolSuccess
-		status = "✓"
+		status = view.icon
 	}
 
 	var sb strings.Builder
-	const toolContentIndent = 5 // three-cell message indent plus the two-cell icon column
 	sb.WriteString("   ")
 	sb.WriteString(statusStyle.Render(status + " "))
-	name, target := t.toolHeaderParts(b)
+	name, target := view.header(b)
 	sb.WriteString(t.th.textPrimary.Bold(true).Render(name))
 	if target != "" {
-		sb.WriteByte(' ')
+		// Tools whose glyph is the prompt (bash) return an empty name; avoid
+		// doubling the space between the glyph and the command in that case.
+		if name != "" {
+			sb.WriteByte(' ')
+		}
 		// Wrap long targets to the viewport; continuation lines are indented
 		// under the target like the metadata and output bodies.
 		avail := max(1, width-toolContentIndent-len([]rune(name))-1)
@@ -478,44 +642,15 @@ func (t *transcript) renderTool(b *block, width int) string {
 			sb.WriteString(t.th.muted.Render(target))
 		}
 	}
-	if meta := t.toolMetaLine(b); meta != "" {
+	if meta := view.meta(t, b); meta != "" {
 		sb.WriteByte('\n')
 		sb.WriteString(t.th.muted.Render(indentLines("└ "+wrapPlain(meta, max(1, width-toolContentIndent-2)), toolContentIndent)))
 	}
-
-	// Edit and write calls show their requested change as a Git-style proposal
-	// only after the tool succeeds. Failed calls show their error output instead,
-	// so the transcript never presents an unapplied change as if it landed.
-	if len(b.toolDiff) > 0 && b.toolDone && !b.toolErr {
-		sb.WriteByte('\n')
-		sb.WriteString(indentLines(t.renderDiff(b.toolDiff, width-toolContentIndent), toolContentIndent))
-		return sb.String()
-	}
-
-	body := strings.TrimRight(b.toolOutput, "\n")
-	if body == "" {
-		return sb.String()
-	}
-	// Tool results are plain text (minified JSON, blobs, long URLs), so wrap
-	// to the viewport before indenting — nothing may run off-screen.
-	body = wrapPlain(body, max(1, width-toolContentIndent))
-	lines := strings.Split(body, "\n")
-	const previewLines = 8
-	if !t.expanded && len(lines) > previewLines {
-		shown := lines[:previewLines]
-		sb.WriteByte('\n')
-		sb.WriteString(t.th.muted.Render(indentLines(strings.Join(shown, "\n"), toolContentIndent)))
-		sb.WriteByte('\n')
-		hint := fmt.Sprintf("… (%d more lines, ctrl+o to expand)", len(lines)-previewLines)
-		sb.WriteString(t.th.muted.Render(indentLines(wrapPlain(hint, max(1, width-toolContentIndent)), toolContentIndent)))
-	} else {
-		sb.WriteByte('\n')
-		sb.WriteString(t.th.muted.Render(indentLines(body, toolContentIndent)))
-		if t.expanded && len(lines) > previewLines {
-			sb.WriteByte('\n')
-			sb.WriteString(t.th.muted.Render(strings.Repeat(" ", toolContentIndent) + "(ctrl+o to collapse)"))
-		}
-	}
+	// Each tool owns its body: reads preview the head, bash the tail, websearch
+	// a compact hit list, and edit/write a proposal diff. Renderers return a
+	// fully styled body (including its leading newline) or "" when there is no
+	// result to show, so the block cache stays a single opaque string.
+	sb.WriteString(view.body(t, b, width))
 	return sb.String()
 }
 
@@ -582,13 +717,20 @@ func splitRunes(line string, width int) string {
 // header (kj's formatToolResultMetadata + withDuration): elapsed time, plus a
 // result-size summary derived from the output.
 func (t *transcript) toolMetaLine(b *block) string {
+	return t.toolMetaWith(b, nil)
+}
+
+// toolMetaWith is toolMetaLine with tool-specific parts prepended. Per-tool
+// renderers use it to surface facts only that tool knows (offsets, edit count,
+// diff stats, result count) without rebuilding the shared metadata row.
+func (t *transcript) toolMetaWith(b *block, extra []string) string {
 	if !b.toolDone {
 		return ""
 	}
 	if b.toolErr {
 		return t.th.toolError.Render("error")
 	}
-	var parts []string
+	parts := append([]string(nil), extra...)
 	if b.toolModel != "" {
 		parts = append(parts, truncateDots(b.toolModel, 32))
 	}
@@ -601,6 +743,9 @@ func (t *transcript) toolMetaLine(b *block) string {
 			parts = append(parts, fmt.Sprintf("%d lines", lines))
 		}
 		parts = append(parts, formatByteCount(len(body)))
+	}
+	if len(parts) == 0 {
+		return ""
 	}
 	return t.th.muted.Render(strings.Join(parts, " · "))
 }
@@ -651,63 +796,162 @@ func thinkTokens(text string) int {
 	return (n + 3) / 4
 }
 
-// renderThinking renders a thinking header and muted, left-railed reasoning
-// body. Long completed bodies use a tail preview controlled by ctrl+o.
+// thoughtRail is a faint dotted column. Tool rows use │ (pending) and the
+// per-tool glyphs, so reasoning never borrows the tool status vocabulary.
+const thoughtRail = "┊"
+
+// liveThinkingLines caps the streaming reasoning window. Reasoning can run for
+// pages; live blocks scroll the newest rows through a fixed four-row window
+// (the completed block keeps everything behind its expand hint).
+const liveThinkingLines = 4
+
+// renderThoughtLines paints wrapped reasoning text behind a dotted rail. The
+// rail uses the faint token while the body stays muted, giving thinking a
+// quiet texture instead of the solid border of a tool card.
+func (t *transcript) renderThoughtLines(text string, width int) string {
+	return t.renderThoughtLinesAt(text, width, -1)
+}
+
+// renderThoughtLinesAt is renderThoughtLines with the streaming highlight on
+// row head (-1 for none). Only that one rail cell's color changes, so the walk
+// never reflows the column or the wrapped body.
+func (t *transcript) renderThoughtLinesAt(text string, width, head int) string {
+	return t.renderThoughtRowLines(strings.Split(wrapPlain(text, max(1, width-5)), "\n"), head)
+}
+
+// renderThoughtRowLines paints already-wrapped reasoning rows behind the rail.
+// A blank row keeps its rail cell, so paragraph gaps in the reasoning never cut
+// the column into pieces — the rail always reads as one connected line.
+func (t *transcript) renderThoughtRowLines(lines []string, head int) string {
+	rail := t.th.thoughtRail.Render("   " + thoughtRail)
+	railPad := t.th.thoughtRail.Render("   " + thoughtRail + " ")
+	headRail := t.th.accent.Render("   " + thoughtRail)
+	headPad := t.th.accent.Render("   " + thoughtRail + " ")
+	out := make([]string, len(lines))
+	for i, line := range lines {
+		lit := i == head
+		if line == "" {
+			if lit {
+				out[i] = headRail
+			} else {
+				out[i] = rail
+			}
+			continue
+		}
+		prefix := railPad
+		if lit {
+			prefix = headPad
+		}
+		out[i] = prefix + t.th.muted.Render(line)
+	}
+	return strings.Join(out, "\n")
+}
+
+// advanceThinkingRail steps the streaming reasoning highlight down one row.
+// Only blocks that are still streaming are invalidated: completed reasoning
+// keeps its cached render, so a finished transcript costs nothing per tick.
+// The head moves every other tick so a row stays lit long enough to read.
+func (t *transcript) advanceThinkingRail() {
+	t.railFrame++
+	if !t.showThinking {
+		return
+	}
+	live := false
+	for _, b := range t.blocks {
+		if b.kind == blockThinking && !b.done {
+			b.cacheValid = false
+			live = true
+		}
+	}
+	if live {
+		t.touch()
+	}
+}
+
+// thinkingOpen reports whether a block's body is shown. The global ctrl+o
+// toggle wins, then an explicit click, then the default: live reasoning stays
+// open (that is what makes the walking rail visible) and finished reasoning
+// folds down to its header.
+func (t *transcript) thinkingOpen(b *block) bool {
+	if t.expanded {
+		return true
+	}
+	if b.thinkUserSet {
+		return b.thinkOpen
+	}
+	return !b.done
+}
+
+// toggleThinkingBlock flips a single thinking block open/closed from a click
+// on its header row. The global ctrl+o toggle still expands every block.
+func (t *transcript) toggleThinkingBlock(b *block) {
+	if b == nil || b.kind != blockThinking {
+		return
+	}
+	t.touch()
+	b.thinkOpen = !t.thinkingOpen(b)
+	b.thinkUserSet = true
+	b.cacheValid = false
+}
+
+// renderThinking renders an accent-highlighted label only — no glyph, fill, or
+// border — followed by a faint dotted reasoning rail. A streaming block tails
+// its newest liveThinkingLines rows; a finished block shows its first line
+// until clicked (or ctrl+o), which reveals the whole body.
 func (t *transcript) renderThinking(b *block, width int) string {
-	header := "✻ Thought"
-	headerStyle := t.th.toolPending
+	label := "Thought"
+	var meta string
 	if !b.done {
-		header = "✻ Thinking…"
-		headerStyle = t.th.accent
+		label = "Thinking (reasoning..)"
 		if n := thinkTokens(b.text); n > 0 {
 			unit := "tokens"
 			if n == 1 {
 				unit = "token"
 			}
-			header = fmt.Sprintf("%s (%d %s)", header, n, unit)
+			meta = fmt.Sprintf(" · %d %s", n, unit)
 		}
 	} else if b.thinkTimed {
-		header += " · " + formatThinkDur(b.thinkDur)
+		meta = " · " + formatThinkDur(b.thinkDur)
 	}
 
-	body := strings.TrimRight(b.text, "\n")
-	var lines []string
-	if body != "" {
-		// Keep the reasoning rail and its text inside the same three-cell
-		// message column used by OpenCode's reasoning component.
-		lines = strings.Split(wrapPlain(body, max(1, width-5)), "\n")
-	}
 	var sb strings.Builder
-	if b.done && len(lines) > 6 {
-		if t.expanded {
-			header = "− " + header
-		} else {
-			header = "+ " + header
-		}
-	}
-	sb.WriteString(headerStyle.Render("   " + header))
+	sb.WriteString("   ")
+	sb.WriteString(t.th.accent.Render(label))
+	sb.WriteString(t.th.muted.Render(meta))
+
+	body := strings.TrimRight(b.text, "\n")
 	if body == "" {
 		return sb.String()
 	}
-	const previewLines = 6
-	if !t.expanded && len(lines) > previewLines {
-		shown := lines[len(lines)-previewLines:]
-		hidden := len(lines) - previewLines
+	lines := strings.Split(wrapPlain(body, max(1, width-5)), "\n")
+	open := t.thinkingOpen(b)
+	// The live highlight walks the rows the reader can actually see. A collapsed
+	// block shows one body row, so the head parks there instead of flickering
+	// between the preview and the "more lines" hint.
+	head := -1
+	shown := lines
+	if !open && len(lines) > 1 {
+		shown = lines[:1]
+	} else if !b.done && !t.expanded && len(lines) > liveThinkingLines {
+		// Streaming tails its newest rows: the window scrolls up as reasoning
+		// arrives instead of pushing the rest of the transcript down a page.
+		shown = lines[len(lines)-liveThinkingLines:]
+	}
+	if !b.done {
+		head = (t.railFrame / 2) % max(1, len(shown))
+	}
+	sb.WriteByte('\n')
+	sb.WriteString(t.renderThoughtRowLines(shown, head))
+	if !open && len(lines) > 1 {
 		sb.WriteByte('\n')
-		sb.WriteString(t.th.muted.Render(prefixLines(fmt.Sprintf("… %d earlier lines", hidden), "   │ ")))
-		sb.WriteByte('\n')
-		sb.WriteString(t.th.muted.Render(prefixLines(strings.Join(shown, "\n"), "   │ ")))
-		sb.WriteByte('\n')
-		hint := fmt.Sprintf("… (%d more lines, ctrl+o to expand)", hidden)
-		sb.WriteString(t.th.muted.Render(prefixLines(wrapPlain(hint, max(1, width-5)), "   │ ")))
-	} else {
-		sb.WriteByte('\n')
-		sb.WriteString(t.th.muted.Render(prefixLines(strings.Join(lines, "\n"), "   │ ")))
-		if t.expanded && len(lines) > previewLines {
-			sb.WriteByte('\n')
-			hint := wrapPlain("(ctrl+o to collapse)", max(1, width-5))
-			sb.WriteString(t.th.muted.Render(prefixLines(hint, "   │ ")))
+		sb.WriteString(t.renderThoughtLines(fmt.Sprintf("⋯ %d more lines, click to expand", len(lines)-1), width))
+	} else if b.done && len(lines) > 1 {
+		hint := "⋯ (click to collapse)"
+		if t.expanded {
+			hint = "⋯ (ctrl+o to collapse)"
 		}
+		sb.WriteByte('\n')
+		sb.WriteString(t.renderThoughtLines(hint, width))
 	}
 	return sb.String()
 }
@@ -866,7 +1110,9 @@ func (t *transcript) renderDiff(lines []diffLine, width int) string {
 //	write path             → ("write", "path")
 //	$ <cmd>                → ("$", "<cmd>")
 //	<name> {json args}     → ("<name>", "{json args}")
-func (t *transcript) toolHeaderParts(b *block) (name, target string) {
+func (t *transcript) toolHeaderParts(b *block) (name, target string) { return toolHeaderParts(b) }
+
+func toolHeaderParts(b *block) (name, target string) {
 	name = b.toolName
 	arg := func(k string) string {
 		if b.toolArgs == nil {
@@ -909,40 +1155,48 @@ func (t *transcript) toolHeaderParts(b *block) (name, target string) {
 	}
 }
 
-// readFold groups a run of consecutive completed read calls on distinct paths
-// so they render as one checked "read N files" line.
-type readFold struct {
-	count int
-	end   int // index of the last block in the run
+// toolGroup is a run of consecutive non-failed tool calls that render as one
+// summary row. A pending call may join a group so the header can carry its
+// spinner; failed calls still break the run and keep their red row.
+type toolGroup struct {
+	start int
+	end   int // inclusive index of the last block in the run
 }
 
-// foldReads returns the fold starting at index i when two or more consecutive
-// read blocks follow, or nil. Reads of the same path (polling, retries) stay
-// separate so repeated attention to one file remains visible.
-func (t *transcript) foldReads(i int) *readFold {
-	b := t.blocks[i]
-	if b.kind != blockTool || b.toolName != "read" || !b.toolDone || b.toolErr {
+// groupAt returns the group starting at i, or nil. Repeated reads of one path
+// break the run (polling and retries remain visible individually), matching the
+// legacy read-fold rule. ctrl+o expands groups back into individual calls.
+func (t *transcript) groupAt(i int) *toolGroup {
+	if !t.groupTools || t.expanded || i < 0 || i >= len(t.blocks) {
 		return nil
 	}
-	fold := &readFold{count: 1, end: i}
-	seen := map[string]struct{}{t.readPath(b): {}}
+	first := t.blocks[i]
+	if first.kind != blockTool || first.toolErr {
+		return nil
+	}
+	group := &toolGroup{start: i, end: i}
+	seenPaths := map[string]struct{}{}
+	if first.toolName == "read" {
+		seenPaths[t.readPath(first)] = struct{}{}
+	}
 	for j := i + 1; j < len(t.blocks); j++ {
-		nb := t.blocks[j]
-		if nb.kind != blockTool || nb.toolName != "read" || !nb.toolDone || nb.toolErr {
+		b := t.blocks[j]
+		if b.kind != blockTool || b.toolErr {
 			break
 		}
-		p := t.readPath(nb)
-		if _, dup := seen[p]; dup {
-			break
+		if b.toolName == "read" {
+			path := t.readPath(b)
+			if _, duplicate := seenPaths[path]; duplicate {
+				break
+			}
+			seenPaths[path] = struct{}{}
 		}
-		seen[p] = struct{}{}
-		fold.count++
-		fold.end = j
+		group.end = j
 	}
-	if fold.count < 2 {
+	if group.end == group.start {
 		return nil
 	}
-	return fold
+	return group
 }
 
 // readPath extracts the path argument of a read call.
@@ -951,41 +1205,6 @@ func (t *transcript) readPath(b *block) string {
 		return p
 	}
 	return toolArg(b.toolArgs, "file_path")
-}
-
-// renderFoldedReads renders a folded run of completed reads:
-//
-//	✓ read 3 files
-//	  └ a.go · b.go · c.go · 1.2s
-func (t *transcript) renderFoldedReads(fold *readFold) string {
-	var sb strings.Builder
-	sb.WriteString("   ")
-	sb.WriteString(t.th.toolSuccess.Render("✓ "))
-	sb.WriteString(t.th.textPrimary.Bold(true).Render("read"))
-	sb.WriteByte(' ')
-	sb.WriteString(t.th.muted.Render(fmt.Sprintf("%d files", fold.count)))
-
-	paths := make([]string, 0, fold.count)
-	var total time.Duration
-	timed := true
-	for j := fold.end - fold.count + 1; j <= fold.end; j++ {
-		b := t.blocks[j]
-		if p := t.readPath(b); p != "" {
-			paths = append(paths, p)
-		}
-		if !b.toolTimed {
-			timed = false
-		}
-		total += b.toolDur
-	}
-	var meta []string
-	if timed && total > 0 {
-		meta = append(meta, formatToolDuration(total))
-	}
-	meta = append(meta, paths...)
-	sb.WriteByte('\n')
-	sb.WriteString(t.th.muted.Render("     └ " + strings.Join(meta, " · ")))
-	return sb.String()
 }
 
 // resultText flattens a ToolResult's content into text for display.

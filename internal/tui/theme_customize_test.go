@@ -12,7 +12,7 @@ func TestCustomizeOffersAllNamedThemes(t *testing.T) {
 	SetThemeName("default")
 	t.Cleanup(func() { SetThemeName("default") })
 	m := newPanelModel()
-	if len(customizeGroups) != 3 || customizeGroups[2].section != sectionTheme {
+	if len(customizeGroups) != 6 || customizeGroups[2].section != sectionTheme {
 		t.Fatal("theme group missing")
 	}
 	for i, choice := range themeChoices {
@@ -75,6 +75,30 @@ func TestThemeSaveFailureLeavesCurrentThemeUnchanged(t *testing.T) {
 	m.applyTheme(customizeRow{themeName: "tokyonight", label: "Tokyo Night"})
 	if CurrentThemeName() != "default" || ThemeRevision() != before || !m.customize.active || !strings.Contains(m.statusMsg, "disk unavailable") {
 		t.Fatal("failed save changed active theme or hid error")
+	}
+}
+
+func TestMovingThemeCursorPreviewsThenCancelRestores(t *testing.T) {
+	SetThemeName("default")
+	t.Cleanup(func() { SetThemeName("default") })
+	m := newPanelModel()
+	m.setTheme("default")
+	m.customize.open()
+	m.customize.sel = 2
+	m.confirmCustomize() // enter the Theme group on the saved theme
+	if !m.customize.previewing {
+		t.Fatal("theme preview was not armed on entering the group")
+	}
+	m.moveCustomize(1)
+	if m.themeName == "default" {
+		t.Fatal("moving the theme cursor did not preview the highlighted theme")
+	}
+	if m.customize.previewTheme != "default" {
+		t.Fatalf("preview baseline = %q, want default", m.customize.previewTheme)
+	}
+	m.restoreCustomizePreview()
+	if m.themeName != "default" || m.customize.previewing {
+		t.Fatalf("cancel left theme %q previewing=%v", m.themeName, m.customize.previewing)
 	}
 }
 

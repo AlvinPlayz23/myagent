@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/AlvinPlayz23/myagent/internal/types"
@@ -134,10 +135,11 @@ func (t *WebSearchTool) Execute(ctx context.Context, _ string, args map[string]a
 
 func (t *WebSearchTool) search(ctx context.Context, query string) ([]WebSearchResult, error) {
 	body, err := json.Marshal(tavilySearchRequest{
-		Query:           query,
-		SearchDepth:     "basic",
-		ChunksPerSource: 3,
-		MaxResults:      webSearchMaxResults,
+		Query:                query,
+		SearchDepth:          "basic",
+		ChunksPerSource:      3,
+		MaxResults:           webSearchMaxResults,
+		IncludePublishedDate: true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("websearch: encode request: %w", err)
@@ -165,10 +167,13 @@ func (t *WebSearchTool) search(ctx context.Context, query string) ([]WebSearchRe
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized:
-		return nil, fmt.Errorf("websearch: authentication failed (HTTP 401); check %s", webSearchAPIKeyEnv)
+		return nil, fmt.Errorf(
+			"websearch: authentication failed (HTTP 401); check the configured apiKey or %s",
+			webSearchAPIKeyEnv,
+		)
 	case http.StatusTooManyRequests:
 		return nil, fmt.Errorf(
-			"websearch: rate limited (HTTP 429); keyless searches are limited, set %s for higher limits",
+			"websearch: rate limited (HTTP 429); keyless searches are limited, set an API key in the websearch block or %s",
 			webSearchAPIKeyEnv,
 		)
 	default:
@@ -194,9 +199,10 @@ func (t *WebSearchTool) search(ctx context.Context, query string) ([]WebSearchRe
 			continue
 		}
 		results = append(results, WebSearchResult{
-			URL:     item.URL,
-			Title:   strings.TrimSpace(item.Title),
-			Content: truncateWebSearchContent(item.Content),
+			URL:       strings.TrimSpace(item.URL),
+			Title:     sanitizeWebSearchTitle(item.Title),
+			Content:   truncateWebSearchContent(item.Content),
+			Published: parseWebSearchPublishedDate(item.PublishedDate),
 		})
 		if len(results) == webSearchMaxResults {
 			break
@@ -206,22 +212,25 @@ func (t *WebSearchTool) search(ctx context.Context, query string) ([]WebSearchRe
 }
 
 type tavilySearchRequest struct {
-	Query           string `json:"query"`
-	SearchDepth     string `json:"search_depth"`
-	ChunksPerSource int    `json:"chunks_per_source"`
-	MaxResults      int    `json:"max_results"`
+	Query                string `json:"query"`
+	SearchDepth          string `json:"search_depth"`
+	ChunksPerSource      int    `json:"chunks_per_source"`
+	MaxResults           int    `json:"max_results"`
+	IncludePublishedDate bool   `json:"include_published_date"`
 }
 
 type tavilySearchResponse struct {
 	Results []struct {
-		Title   string `json:"title"`
-		URL     string `json:"url"`
-		Content string `json:"content"`
+		Title         string `json:"title"`
+		URL           string `json:"url"`
+		Content       string `json:"content"`
+		PublishedDate string `json:"published_date"`
 	} `json:"results"`
 }
 
 // formatWebSearchResults renders hits as compact markdown so the model gets
-// titles, source URLs, and excerpts without a JSON blob.
+// titles, source URLs, and excerpts without a JSON blob. Titles and URLs are
+// escaped because search results are untrusted remote content.
 func formatWebSearchResults(results []WebSearchResult) string {
 	if len(results) == 0 {
 		return WebSearchNoResults
@@ -231,26 +240,111 @@ func formatWebSearchResults(results []WebSearchResult) string {
 		if i > 0 {
 			b.WriteString("\n\n")
 		}
-		title := result.Title
+		title := escapeWebSearchLabel(result.Title)
 		if title == "" {
-			title = result.URL
+			title = escapeWebSearchLabel(result.URL)
 		}
-		fmt.Fprintf(&b, "## [%s](%s)", title, result.URL)
+		fmt.Fprintf(&b, "## [%s](%s)", title, escapeWebSearchURL(result.URL))
 		if result.Published != nil {
 			fmt.Fprintf(&b, "\nPublished: %s", result.Published.UTC().Format(time.RFC3339))
 		}
-		if result.Content != "" {
+		if content := sanitizeWebSearchContent(result.Content); content != "" {
 			b.WriteString("\n\n")
-			b.WriteString(result.Content)
+			b.WriteString(content)
 		}
 	}
 	return b.String()
 }
 
+// parseWebSearchPublishedDate accepts Tavily's RFC1123 date and a few common
+// alternatives. Missing or malformed dates are omitted rather than failing the
+// whole search; publication dates are optional metadata.
+func parseWebSearchPublishedDate(value string) *time.Time {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	if parsed, err := http.ParseTime(value); err == nil {
+		return &parsed
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02"} {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return &parsed
+		}
+	}
+	return nil
+}
+
+// sanitizeWebSearchContent strips terminal control bytes and normalizes line
+// endings while preserving paragraph breaks. Excerpts are remote content and
+// may be shown in a terminal, so escape bytes must not survive.
+func sanitizeWebSearchContent(content string) string {
+	var b strings.Builder
+	b.Grow(len(content))
+	for _, r := range content {
+		switch {
+		case r == '\n':
+			b.WriteByte('\n')
+		case r == '\r':
+			// Drop; CRLF becomes LF.
+		case r == '\t':
+			b.WriteByte(' ')
+		case unicode.IsControl(r):
+			// Drop ESC and other control bytes.
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// sanitizeWebSearchTitle collapses an excerpt title to one clean line.
+func sanitizeWebSearchTitle(title string) string {
+	return strings.Join(strings.Fields(sanitizeWebSearchContent(title)), " ")
+}
+
+var webSearchLabelEscaper = strings.NewReplacer(
+	`\`, `\\`,
+	`[`, `\[`,
+	`]`, `\]`,
+	`<`, `\<`,
+	`>`, `\>`,
+	"`", "\\`",
+)
+
+var webSearchURLEscaper = strings.NewReplacer(
+	`\`, `%5C`,
+	`(`, `%28`,
+	`)`, `%29`,
+	`<`, `%3C`,
+	`>`, `%3E`,
+	" ", `%20`,
+)
+
+// escapeWebSearchLabel makes a title safe inside a Markdown link label.
+func escapeWebSearchLabel(label string) string {
+	label = strings.Join(strings.Fields(sanitizeWebSearchContent(label)), " ")
+	return webSearchLabelEscaper.Replace(label)
+}
+
+// escapeWebSearchURL keeps a URL inside a Markdown link destination.
+func escapeWebSearchURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		if unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return webSearchURLEscaper.Replace(b.String())
+}
+
 // truncateWebSearchContent caps one excerpt at a rune boundary so a chatty
 // provider cannot crowd out the rest of the results.
 func truncateWebSearchContent(content string) string {
-	content = strings.TrimSpace(content)
+	content = strings.TrimSpace(sanitizeWebSearchContent(content))
 	if utf8.RuneCountInString(content) <= webSearchMaxContentRunes {
 		return content
 	}

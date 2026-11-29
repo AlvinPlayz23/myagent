@@ -11,8 +11,9 @@ its web search tool. Scope agreed with the user before implementation:
   the simplest API (plain REST, no MCP handshake).
 - **Credentials:** Keyless by default; optional `TAVILY_API_KEY` or config
   `apiKey` for higher limits.
-- **Activation:** Off by default. A top-level `websearch` config block is the
-  switch; setting the env var alone does **not** enable the tool.
+- **Activation:** Present in new configs and added to older configs by the
+  config migration (keyless). `false` or `null` explicitly disables it; the env
+  var alone only supplies a key to an already-enabled tool.
 - **Consent:** No first-use confirmation in v1. Users can hide the tool with
   `/tools` or a profile.
 
@@ -46,32 +47,45 @@ myagent does not have, so they were left as follow-ups.
     `WebSearchDetails{Provider, Results}` (JSON-tagged for transcripts).
   - Tavily request: `POST https://api.tavily.com/search`, body
     `{"query":..., "search_depth":"basic", "chunks_per_source":3,
-    "max_results":8}`, `Content-Type`/`Accept: application/json`,
-    `User-Agent: myagent`.
+    "max_results":8, "include_published_date":true}`,
+    `Content-Type`/`Accept: application/json`, `User-Agent: myagent`.
   - Auth: `Authorization: Bearer <key>` when a key is present (config wins over
     env), otherwise `X-Tavily-Access-Mode: keyless`.
   - Bounds: 25s client timeout, 1MB response cap, 8 results, 2000-rune excerpt
     cap at a UTF-8-safe boundary.
   - Output: `## [title](url)` + optional `Published:` + excerpt, joined by two
     newlines; empty result set returns
-    `"No search results found. Please try a different query."`.
-  - Errors: missing query; 401 → "authentication failed"; 429 → "rate limited"
-    with hint to set a key; other statuses → "request failed (HTTP n)";
-    transport/JSON/size errors are wrapped with a `websearch:` prefix.
+    `"No search results found. Please try a different query."`. Tavily's
+    `published_date` (RFC1123, e.g. `Tue, 11 Mar 2025 17:00:00 GMT`) is parsed
+    and rendered as RFC3339; missing or malformed dates are omitted. Titles and
+    URLs are escaped for Markdown, and terminal control bytes are stripped
+    because results are untrusted remote content.
+  - Errors: missing query; 401 → "authentication failed" with a hint to check
+    the configured `apiKey` or `TAVILY_API_KEY`; 429 → "rate limited" with a
+    hint to set a key in the `websearch` block or `TAVILY_API_KEY`; other
+    statuses → "request failed (HTTP n)"; transport/JSON/size errors are wrapped
+    with a `websearch:` prefix.
   - `Execute` checks `ctx.Err()` first and returns `"Operation aborted"` for a
     cancelled turn. The tool holds only immutable config, so one instance is
     safe to share across sessions.
 
 - **`internal/tools/websearch_test.go`**
   - httptest-based coverage: keyless headers and request body, result
-    formatting (including empty title → URL), config key precedence over env,
-    env key fallback, empty results, 401/429/500 messages, query validation,
-    cancellation, content/response caps, unknown provider rejection.
+    formatting (including empty title → URL and published dates), Markdown and
+    control-character sanitization, config key precedence over env, env key
+    fallback, empty results, 401/429 messages for keyless and configured-key
+    paths, 500 errors, query validation, cancellation, content/response caps,
+    unknown provider rejection.
 
 ### Modified files
 
-- **`internal/config/config.go`** — added `WebSearch *WebSearchConfig` and the
-  config type (`provider`, `apiKey`). `nil` means disabled; `{}` enables keyless.
+- **`internal/config/config.go`** — added `WebSearch *WebSearchConfig`, the
+  config type (`provider`, `apiKey`), `config_version`, and custom decoding so
+  `false`/`null` disable the tool; `{}` enables keyless.
+- **`internal/config/migrate.go`** — schema-version migrations. v0 → v1 adds
+  `"websearch": {}` to old configs while preserving explicit `false`/`null`.
+- **`internal/setup/wizard.go`** — fresh configs are written at the current
+  schema version with websearch enabled.
 - **`main.go`** — after `tools.DefaultRegistry(cwd)`, builds and adds the tool
   when `cfg.WebSearch != nil`, before `agent.BuildSystemPrompt`.
 - **`serve.go`** — builds the optional tool at startup and passes it to the
@@ -80,14 +94,17 @@ myagent does not have, so they were left as follow-ups.
   and registered it in `newBase`, so TUI, print, server, profiles, `/tools`, and
   subagents all see it consistently.
 - **`internal/agent/system_prompt.go`** — tool snippet, "searching the web"
-  capability in the intro, and a guideline to cite result URLs. All are
-  derived from the registry, so disabling the tool removes them.
+  capability in the intro, and guidelines to cite result URLs and treat results
+  as untrusted data rather than instructions. All are derived from the
+  registry, so disabling the tool removes them.
 - **`internal/tui/transcript.go`** — tool header shows the search query.
 - **`internal/plugin/plugin.go`** — `websearch` added to `builtinTools`, so
   plugin shell tools cannot shadow it. Profiles can allowlist it normally.
 - **`internal/tools/truncate.go`** — package comment updated.
-- **Tests updated:** `internal/config/config_test.go` (round-trip, absent =
-  nil), `internal/agent/system_prompt_test.go` (included/removed),
+- **Tests updated:** `internal/config/config_test.go` (round-trip; `false` and
+  `null` = disabled; `{}` = enabled; migration adds the block once and respects
+  explicit disables),
+  `internal/agent/system_prompt_test.go` (included/removed),
   `internal/tui/transcript_test.go` (header case),
   `internal/plugin/plugin_test.go` (reserved name rejection),
   `internal/server/core/core_test.go` (catalog includes the tool when enabled).
@@ -97,11 +114,21 @@ myagent does not have, so they were left as follow-ups.
 
 ## Configuration
 
-Off (default, no config block):
+Default (new setup or a migrated older config), keyless:
 
 ```json
-{ "providers": { ... }, "default_model": "..." }
+{ "websearch": {} }
 ```
+
+Older configs get this block added on first load via `config_version` migration.
+
+Off, explicit:
+
+```json
+{ "websearch": false }
+```
+
+`null` is also accepted as disabled.
 
 On, keyless:
 

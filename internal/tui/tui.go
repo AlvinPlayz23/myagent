@@ -83,19 +83,16 @@ func Run(ctx context.Context, cfg agent.Config, persistedConfig *config.Config, 
 	th := newTheme()
 	md := newMDRenderer()
 	var m *model
+	var resetForNewSession func()
+	var rebindPluginSessionIDs func(string)
 	m = newModel(ctx, r, queue, th, md, modelID, cwd, func() error {
-		newSess, err := session.Create(cwd)
-		if err != nil {
-			return err
-		}
-		if sess != nil {
-			if err := sess.Close(); err != nil {
-				_ = newSess.Close()
-				return err
-			}
-		}
-		sess = newSess
-		r.setSessionID(newSess.ID())
+		// /new clears the conversation now but deliberately writes no file:
+		// the previous session stays resumable until a prompt is sent.
+		m.sessionPending = true
+		resetForNewSession()
+		return nil
+	})
+	resetForNewSession = func() {
 		// A brand-new session has no stored deny list of its own; only the
 		// global one still applies.
 		m.sessionDisabledTools = nil
@@ -112,8 +109,8 @@ func Run(ctx context.Context, cfg agent.Config, persistedConfig *config.Config, 
 			base := m.baseRegistry.Without(m.disabledTools)
 			r.setTools(base, agent.BuildSystemPrompt(base, m.cwd, m.disabledTools...))
 		}
-		return nil
-	})
+	}
+	m.sessionPending = sess == nil
 	m.sessionTitle = ""
 	if sess != nil {
 		m.sessionTitle = sess.Title()
@@ -133,6 +130,42 @@ func Run(ctx context.Context, cfg agent.Config, persistedConfig *config.Config, 
 			return fmt.Errorf("no active session")
 		}
 		return store.Set(sess.ID(), sessionToolsKey, disabled, sess.Path())
+	}
+	rebindPluginSessionIDs = func(id string) {
+		if m.baseRegistry == nil {
+			return
+		}
+		for _, tool := range m.baseRegistry.All() {
+			if setter, ok := tool.(interface{ SetSessionID(string) }); ok {
+				setter.SetSessionID(id)
+			}
+		}
+	}
+	// ensureSession materializes the session on the first sent prompt. Until
+	// then the TUI has no file on disk, so idling or quitting never leaves an
+	// empty "(no messages)" session behind.
+	m.ensureSession = func() error {
+		if sess != nil && !m.sessionPending {
+			return nil
+		}
+		newSess, err := session.Create(cwd)
+		if err != nil {
+			return err
+		}
+		if sess != nil {
+			if err := sess.Close(); err != nil {
+				_ = newSess.Close()
+				return err
+			}
+		}
+		sess = newSess
+		m.sessionPending = false
+		r.setSessionID(newSess.ID())
+		// Plugin shell tools were registered before the session existed.
+		rebindPluginSessionIDs(newSess.ID())
+		m.sessionDisabledTools = loadSessionTools(store, newSess)
+		m.disabledTools = unionTools(m.globalDisabledTools, m.sessionDisabledTools)
+		return nil
 	}
 	m.syncComposerStyle()
 	m.setTerminalTitle = terminal.SetTitle
@@ -290,7 +323,9 @@ func Run(ctx context.Context, cfg agent.Config, persistedConfig *config.Config, 
 			}
 		}
 		sess = resumed
+		m.sessionPending = false
 		r.setSessionID(resumed.ID())
+		rebindPluginSessionIDs(resumed.ID())
 		// The resumed session may carry its own /tools deny list.
 		m.sessionDisabledTools = loadSessionTools(store, resumed)
 		m.disabledTools = unionTools(m.globalDisabledTools, m.sessionDisabledTools)

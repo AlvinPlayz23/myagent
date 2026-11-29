@@ -204,12 +204,20 @@ func run(argv []string) error {
 			return rerr
 		}
 		if recent == "" {
-			sess, err = session.Create(cwd)
+			// Interactive --continue with no history defers creation to the
+			// first prompt; print mode still needs a file up front.
+			if !interactive {
+				sess, err = session.Create(cwd)
+			}
 		} else {
 			sess, err = session.Open(recent)
 		}
 	default:
-		sess, err = session.Create(cwd)
+		// In the TUI a fresh session exists only once a prompt is sent, so
+		// idling in a new window no longer leaves an empty session behind.
+		if !interactive {
+			sess, err = session.Create(cwd)
+		}
 	}
 	if err != nil {
 		return err
@@ -324,7 +332,9 @@ func run(argv []string) error {
 		if err != nil && ctx.Err() == nil {
 			return err
 		}
-		fmt.Fprint(os.Stdout, resumeInstructions(sess))
+		if sess != nil {
+			fmt.Fprint(os.Stdout, resumeInstructions(sess))
+		}
 		return nil
 	}
 	defer sess.Close()

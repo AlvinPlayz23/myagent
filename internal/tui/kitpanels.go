@@ -525,6 +525,7 @@ func (m *model) KitPickerAccept(id string) tea.Cmd {
 			return cmd
 		}
 		m.customize.sel = index
+		m.previewCustomizeTheme()
 	case "scope":
 		index, ok := kitScopeIndex(id)
 		if !ok {
@@ -606,9 +607,11 @@ func (m *model) KitPickerCancel() tea.Cmd {
 		m.updateLayout()
 	case "customize":
 		if m.customize.level == 1 {
+			m.restoreCustomizePreview()
 			m.customize.backToGroups()
 			return nil
 		}
+		m.restoreCustomizePreview()
 		m.customize.close()
 		m.statusMsg = "Customization cancelled."
 		m.updateLayout()

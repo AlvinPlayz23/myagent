@@ -45,8 +45,9 @@ func testConfig() *Config {
 			"openai": {Type: DefaultProviderType, APIKey: "sk-openai", BaseURL: DefaultBaseURL},
 			"local":  {Type: DefaultProviderType, APIKey: "local-key", BaseURL: "http://localhost:11434/v1"},
 		},
-		DefaultModel: "openai/gpt-4o",
-		WelcomeStyle: "orb",
+		DefaultModel:  "openai/gpt-4o",
+		WelcomeStyle:  "orb",
+		ConfigVersion: CurrentConfigVersion,
 	}
 }
 
@@ -125,6 +126,121 @@ func TestWebSearchConfigRoundTrip(t *testing.T) {
 	}
 	if got.WebSearch == nil || got.WebSearch.Provider != "tavily" || got.WebSearch.APIKey != "tvly-test" {
 		t.Fatalf("websearch round-trip = %+v", got.WebSearch)
+	}
+}
+
+func TestWebSearchConfigDisableValues(t *testing.T) {
+	useTempDir(t)
+	cases := []struct {
+		name    string
+		value   string
+		enabled bool
+	}{
+		{name: "false", value: "false", enabled: false},
+		{name: "null", value: "null", enabled: false},
+		{name: "empty object", value: "{}", enabled: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			writeFile(t, configPath(t), `{"websearch":`+tc.value+`}`)
+			cfg, err := Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if got := cfg.WebSearch != nil; got != tc.enabled {
+				t.Fatalf("WebSearch = %+v, enabled = %v; want enabled %v", cfg.WebSearch, got, tc.enabled)
+			}
+		})
+	}
+}
+
+func TestLoadMigratesOldConfig(t *testing.T) {
+	useTempDir(t)
+	path := configPath(t)
+	writeFile(t, path, `{"providers":{},"default_model":"openai/x"}`)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.ConfigVersion != CurrentConfigVersion {
+		t.Fatalf("ConfigVersion = %d, want %d", cfg.ConfigVersion, CurrentConfigVersion)
+	}
+	if cfg.WebSearch == nil {
+		t.Fatal("migration should add an enabled websearch block")
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("Unmarshal saved config: %v", err)
+	}
+	if got := string(raw["websearch"]); got != "{}" {
+		t.Fatalf("saved websearch = %s, want {}", got)
+	}
+	if got := string(raw["config_version"]); got != "1" {
+		t.Fatalf("saved config_version = %s, want 1", got)
+	}
+}
+
+func TestLoadMigrationRespectsExplicitDisable(t *testing.T) {
+	useTempDir(t)
+	path := configPath(t)
+	writeFile(t, path, `{"websearch":false}`)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.WebSearch != nil {
+		t.Fatalf("explicit false was overridden: %+v", cfg.WebSearch)
+	}
+	if cfg.ConfigVersion != CurrentConfigVersion {
+		t.Fatalf("ConfigVersion = %d, want %d", cfg.ConfigVersion, CurrentConfigVersion)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		t.Fatalf("Unmarshal saved config: %v", err)
+	}
+	if got := string(raw["websearch"]); got != "false" {
+		t.Fatalf("saved websearch = %s, want false", got)
+	}
+}
+
+func TestLoadCurrentConfigNotRewritten(t *testing.T) {
+	useTempDir(t)
+	path := configPath(t)
+	const body = `{"config_version":1,"websearch":false}`
+	writeFile(t, path, body)
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.ConfigVersion != CurrentConfigVersion || cfg.WebSearch != nil {
+		t.Fatalf("loaded = %+v", cfg)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	if string(data) != body {
+		t.Fatalf("current config was rewritten:\n%s", data)
+	}
+}
+
+func TestLoadRejectsInvalidConfigVersion(t *testing.T) {
+	useTempDir(t)
+	writeFile(t, configPath(t), `{"config_version":"one"}`)
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "config_version") {
+		t.Fatalf("Load error = %v, want config_version error", err)
 	}
 }
 

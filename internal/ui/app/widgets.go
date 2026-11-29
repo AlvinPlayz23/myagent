@@ -136,6 +136,12 @@ func (b *blockWidget) Mouse(ev tea.MouseMsg, r kit.Rect) bool {
 		if msg.Button != tea.MouseLeft {
 			return false
 		}
+		// A block that owns a click (currently the Thought header) toggles
+		// itself before the transcript selection machinery sees the press.
+		if clicker, ok := b.run.(tui.KitBlockClicker); ok && clicker.KitClick(m.Y-r.Y, col) {
+			b.shell.markBlocksDirty()
+			return true
+		}
 		b.shell.emit(b.host.KitMouseClick(row, col, msg.Mod))
 	case tea.MouseMotionMsg:
 		if msg.Button != tea.MouseLeft {

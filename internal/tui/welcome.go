@@ -6,8 +6,9 @@ package tui
 // working directory at the bottom edge.
 //
 // Two surfaces share this file:
-//   - welcomeDefault: stacked text layout (title + menu + version badge).
-//     No braille art, so it works on every terminal.
+//   - welcomeDefault: a six-row block wordmark with one hint line (and, in the
+//     legacy shell, the full text menu). No braille art, so it works on every
+//     terminal.
 //   - welcomeMyagent: the same centered hierarchy with a tiered myagent mark.
 // The animated orb/banner/wave/rain/fill styles keep their old renderer.
 
@@ -378,13 +379,12 @@ func (m *model) renderDefaultWelcome() string {
 	}
 	vh := m.welcomeViewportHeight()
 	title := centerLine(m.th.cmdPickerSel.Render("myagent"), m.width)
-	subtitle := centerLine(m.th.muted.Render("Your terminal coding agent"), m.width)
 	hint := m.welcomeHint()
 	location := m.renderWelcomeLocation()
 
 	// Measure the middle so centering weights toward the top (/3).
 	menuRows := len(welcomeMenuItems)
-	middleRows := 1 + 1 + 1 + menuRows + 1 + 1 // title, subtitle, gap, menu, gap, hint
+	middleRows := 1 + 1 + menuRows + 1 + 1 // title, gap, menu, gap, hint
 	topPad := (vh - 2 - middleRows) / 3
 	if topPad < 0 {
 		topPad = 0
@@ -393,7 +393,6 @@ func (m *model) renderDefaultWelcome() string {
 	l.blanks(1) // top margin row (the location line moved to the bottom)
 	l.blanks(topPad)
 	l.add(title)
-	l.add(subtitle)
 	l.blanks(1)
 	l.addMenu(m)
 	l.blanks(1)
@@ -476,78 +475,95 @@ func (m *model) renderMyagentStacked(vh int, compact bool) string {
 	return strings.Join(l.lines, "\n")
 }
 
+// homeWordmarkRows picks the widest mark the home region can show: the
+// six-row block wordmark, the two-row block banner, or the plain name. It
+// returns nil when the region is too small for any mark.
+func (m *model) homeWordmarkRows(width, height int) []string {
+	switch {
+	case width >= homeMarkWidth() && height >= len(homeWordmarkArt):
+		rows := m.blockWordmark()
+		for i, line := range rows {
+			rows[i] = centerLine(line, width)
+		}
+		return rows
+	case width >= 31 && height >= 2:
+		rows := make([]string, 0, len(bannerRows))
+		for _, line := range bannerRows {
+			rows = append(rows, centerLine(m.th.textPrimary.Render(line), width))
+		}
+		return rows
+	case width >= len("myagent"):
+		return []string{centerLine(m.th.textPrimary.Bold(true).Render("myagent"), width)}
+	default:
+		return nil
+	}
+}
+
 // renderHomeWordmark shares the prompt's centered column without session chrome.
+// The startup is the mark over one hint line, centered in the region with every
+// line truncated to the available width.
 func (m *model) renderHomeWordmark(width, height int) string {
 	if width <= 0 || height <= 0 {
 		return ""
 	}
-	rows := []string{}
-	if width >= 41 && height >= 4 {
-		for _, line := range m.pixelWordmark() {
-			rows = append(rows, centerLine(line, width))
-		}
-	} else if width >= 31 && height >= 2 {
-		for _, line := range bannerRows {
-			rows = append(rows, centerLine(m.th.textPrimary.Render(line), width))
-		}
-	} else {
-		rows = append(rows, centerLine(m.th.textPrimary.Bold(true).Render("myagent"), width))
+	rows := m.homeWordmarkRows(width, height)
+	rows = trimToHeight(rows, height)
+
+	// The hint is the first thing to yield on short regions, so the mark never
+	// gets pushed out by supporting copy.
+	var extras []string
+	hint := ansi.Truncate(m.welcomeHintPlain(), width, "…")
+	if hint != "" {
+		extras = append(extras, "", centerLine(m.th.muted.Render(hint), width))
+	}
+	if len(rows) > 0 && len(rows)+len(extras) <= height {
+		rows = append(rows, extras...)
 	}
 
-	if len(m.disabledTools) > 0 && len(rows) < height {
-		rows = append(rows, "", centerLine(ansi.Truncate(m.welcomeHintPlain(), width, "…"), width))
-	}
 	top := max(0, (height-len(rows))/2)
-	for i := 0; i < top; i++ {
-		rows = append([]string{""}, rows...)
+	out := make([]string, 0, height)
+	out = append(out, make([]string, top)...)
+	out = append(out, rows...)
+	for len(out) < height {
+		out = append(out, "")
 	}
-	for len(rows) < height {
-		rows = append(rows, "")
-	}
-	return strings.Join(rows[:min(height, len(rows))], "\n")
+	return strings.Join(out[:min(height, len(out))], "\n")
 }
 
-// Pack square pixels into terminal half-blocks instead of stretching thin
-// one-cell strokes across tall character rows.
-func (m *model) pixelWordmark() []string {
-	glyphs := [7][7]string{
-		{"10001", "11011", "11111", "10101", "10001", "10001", "10001"},
-		{"11011", "11011", "11011", "01110", "00100", "00100", "00100"},
-		{"01110", "11011", "11011", "11111", "11011", "11011", "11011"},
-		{"01111", "11000", "11000", "11011", "11011", "11011", "01110"},
-		{"11111", "11000", "11000", "11110", "11000", "11000", "11111"},
-		{"11001", "11001", "11101", "11111", "11011", "11011", "11001"},
-		{"11111", "11111", "00100", "00100", "00100", "00100", "00100"},
+// trimToHeight drops leading rows when the mark itself exceeds the region,
+// keeping the bottom of the glyphs rather than letting the block overflow.
+func trimToHeight(rows []string, height int) []string {
+	if len(rows) > height {
+		return rows[len(rows)-height:]
 	}
-	rows := make([]string, 0, 4)
-	for y := 0; y < 7; y += 2 {
-		var line strings.Builder
-		for letter, glyph := range glyphs {
-			if letter > 0 {
-				line.WriteByte(' ')
-			}
-			var pixels strings.Builder
-			for x := 0; x < 5; x++ {
-				top := glyph[y][x] == '1'
-				bottom := y+1 < 7 && glyph[y+1][x] == '1'
-				switch {
-				case top && bottom:
-					pixels.WriteRune('█')
-				case top:
-					pixels.WriteRune('▀')
-				case bottom:
-					pixels.WriteRune('▄')
-				default:
-					pixels.WriteByte(' ')
-				}
-			}
-			style := m.th.textPrimary
-			if letter < 2 {
-				style = m.th.muted
-			}
-			line.WriteString(style.Render(pixels.String()))
-		}
-		rows = append(rows, line.String())
+	return rows
+}
+
+// homeWordmarkArt is the startup wordmark: MYAGENT set in a six-row block face.
+// Every glyph is a seven-cell grid of full blocks, joined by a one-cell gap, for
+// a 55-cell mark that fits the 75-cell home column and still clears an 80-column
+// terminal. Strokes are two cells wide so the letters read as solid cuboids
+// rather than a staircase: no half blocks, no diagonal cuts, one uniform cap
+// height across the word.
+var homeWordmarkArt = [6]string{
+	"██   ██ ██   ██  █████   ██████ ███████ ██   ██ ███████",
+	"███ ███ ██   ██ ██   ██ ██   ██ ██      ███  ██   ███  ",
+	"███████ ███ ███ ██   ██ ██      ██████  ████ ██   ███  ",
+	"██ █ ██  █████  ███████ ██ ████ ██      ██ ████   ███  ",
+	"██   ██   ███   ██   ██ ██   ██ ██      ██  ███   ███  ",
+	"██   ██   ███   ██   ██  ██████ ███████ ██   ██   ███  ",
+}
+
+// homeMarkWidth is the wordmark's width in terminal cells.
+func homeMarkWidth() int { return lipgloss.Width(homeWordmarkArt[0]) }
+
+// blockWordmark paints the home art in the primary text color, one row per
+// entry. The rows already share a width, so centering them keeps the stems
+// aligned instead of smearing the silhouette.
+func (m *model) blockWordmark() []string {
+	rows := make([]string, 0, len(homeWordmarkArt))
+	for _, row := range homeWordmarkArt {
+		rows = append(rows, m.th.textPrimary.Render(row))
 	}
 	return rows
 }

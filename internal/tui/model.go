@@ -129,7 +129,7 @@ type welcomeChoice struct {
 }
 
 var welcomeChoices = []welcomeChoice{
-	{style: welcomeDefault, label: "Default", description: "myagent text"},
+	{style: welcomeDefault, label: "Default", description: "block wordmark with a prompt hint"},
 	{style: welcomeOrb, label: "Orb", description: "animated dotted orb"},
 	{style: welcomeBanner, label: "Banner", description: "block letters with a shimmer sweep"},
 	{style: welcomeWave, label: "Wave", description: "flowing ripple under the title"},
@@ -155,6 +155,75 @@ type promptChoice struct {
 var promptChoices = []promptChoice{
 	{style: promptDefault, label: "Default", description: "(default) raised panel that grows with input"},
 	{style: promptRuled, label: "Ruled", description: "one line framed by a rule above and below"},
+}
+
+// toolDisplay selects how consecutive tool calls appear in the transcript.
+// Grouped is the default: a run of completed, successful calls collapses into
+// one summary. Separate keeps every call as its own state row.
+type toolDisplay string
+
+const (
+	toolDisplayGrouped  toolDisplay = "grouped"
+	toolDisplaySeparate toolDisplay = "separate"
+)
+
+type toolDisplayChoice struct {
+	style       toolDisplay
+	label       string
+	description string
+}
+
+var toolDisplayChoices = []toolDisplayChoice{
+	{style: toolDisplayGrouped, label: "Grouped", description: "(default) summarize consecutive tool calls"},
+	{style: toolDisplaySeparate, label: "Separate", description: "show every tool call with its own state"},
+}
+
+func normalizeToolDisplay(value string) toolDisplay {
+	for _, choice := range toolDisplayChoices {
+		if choice.style == toolDisplay(value) {
+			return choice.style
+		}
+	}
+	return toolDisplayGrouped
+}
+
+// userAlign selects chat-style right bubbles or the classic full-width card.
+type userAlign string
+
+const (
+	userAlignRight userAlign = "right"
+	userAlignLeft  userAlign = "left"
+)
+
+type userAlignChoice struct {
+	value       userAlign
+	label       string
+	description string
+}
+
+var userAlignChoices = []userAlignChoice{
+	{value: userAlignRight, label: "Right", description: "(default) narrower user bubbles on wide terminals"},
+	{value: userAlignLeft, label: "Left", description: "classic full-width user card"},
+}
+
+func normalizeUserAlign(value string) userAlign {
+	for _, choice := range userAlignChoices {
+		if choice.value == userAlign(value) {
+			return choice.value
+		}
+	}
+	return userAlignRight
+}
+
+type animationsChoice struct {
+	on          bool
+	label       string
+	description string
+}
+
+var animationsChoices = []animationsChoice{
+	{on: true, label: "On", description: "(default) animate pending tool calls"},
+	{on: false, label: "Off", description: "keep the static pending marker"},
 }
 
 // defaultComposerHeight is the textarea's row count before the first resize
@@ -197,6 +266,9 @@ const (
 	sectionStartup customizeSection = iota
 	sectionComposer
 	sectionTheme
+	sectionToolDisplay
+	sectionAnimations
+	sectionUserMessages
 )
 
 // customizeGroup is one top-level entry of the /customize panel. Selecting it
@@ -211,6 +283,9 @@ var customizeGroups = []customizeGroup{
 	{section: sectionStartup, label: "Startup Style", description: "empty-session welcome"},
 	{section: sectionComposer, label: "Composer (Prompt Box)", description: "where you type"},
 	{section: sectionTheme, label: "Theme", description: "colors for the entire interface"},
+	{section: sectionToolDisplay, label: "Tool Display", description: "grouped or separate tool calls"},
+	{section: sectionAnimations, label: "Animations", description: "pending tool spinner"},
+	{section: sectionUserMessages, label: "User Messages", description: "chat bubble on the right or full-width card"},
 }
 
 // customizeRow is one selectable choice within a group.
@@ -221,10 +296,49 @@ type customizeRow struct {
 	welcome     welcomeStyle
 	prompt      promptStyle
 	themeName   string
+	toolDisplay toolDisplay
+	animations  bool
+	userAlign   userAlign
 }
 
 // customizeChoices returns the selectable choices belonging to a group.
 func customizeChoices(section customizeSection) []customizeRow {
+	if section == sectionUserMessages {
+		rows := make([]customizeRow, 0, len(userAlignChoices))
+		for _, choice := range userAlignChoices {
+			rows = append(rows, customizeRow{
+				section:     sectionUserMessages,
+				label:       choice.label,
+				description: choice.description,
+				userAlign:   choice.value,
+			})
+		}
+		return rows
+	}
+	if section == sectionAnimations {
+		rows := make([]customizeRow, 0, len(animationsChoices))
+		for _, choice := range animationsChoices {
+			rows = append(rows, customizeRow{
+				section:     sectionAnimations,
+				label:       choice.label,
+				description: choice.description,
+				animations:  choice.on,
+			})
+		}
+		return rows
+	}
+	if section == sectionToolDisplay {
+		rows := make([]customizeRow, 0, len(toolDisplayChoices))
+		for _, choice := range toolDisplayChoices {
+			rows = append(rows, customizeRow{
+				section:     sectionToolDisplay,
+				label:       choice.label,
+				description: choice.description,
+				toolDisplay: choice.style,
+			})
+		}
+		return rows
+	}
 	if section == sectionTheme {
 		rows := make([]customizeRow, 0, len(themeChoices))
 		for _, choice := range themeChoices {
@@ -263,6 +377,10 @@ type customizePicker struct {
 	level  int // 0 = option groups, 1 = a group's choices
 	group  int // index into customizeGroups while level == 1
 	sel    int // cursor within the active level
+	// previewing and previewTheme track a live, uncommitted theme applied
+	// while the cursor moves over the theme choices; cancelling restores it.
+	previewing   bool
+	previewTheme string
 }
 
 // open shows the option groups with the cursor on the first one.
@@ -271,6 +389,8 @@ func (p *customizePicker) open() {
 	p.level = 0
 	p.group = 0
 	p.sel = 0
+	p.previewing = false
+	p.previewTheme = ""
 }
 
 // openGroup descends into the group at index g, positioning the cursor on the
@@ -480,7 +600,13 @@ type model struct {
 	hasSessionTitle  bool
 	setTerminalTitle func(string)
 
-	newSession         func() error
+	newSession func() error
+	// ensureSession is called before a run starts. In the TUI it creates the
+	// session file lazily on the first sent prompt.
+	ensureSession func() error
+	// sessionPending marks a /new (or a fresh TUI start) whose file has not
+	// been written yet. /resume clears it.
+	sessionPending     bool
 	listSessions       func() ([]session.Info, error)
 	currentSessionID   func() string
 	resumeSession      func(string) ([]types.Message, error)
@@ -502,6 +628,12 @@ type model struct {
 	savePromptStyle    func(promptStyle) error
 	saveTheme          func(string) error
 	themeName          string
+	saveToolDisplay    func(toolDisplay) error
+	toolDisplay        toolDisplay
+	saveAnimations     func(bool) error
+	animations         bool
+	saveUserAlign      func(userAlign) error
+	userAlign          userAlign
 	saveDefaultEffort  func(llm.Effort) error
 	defaultEffort      llm.Effort
 	// disabledTools is the /tools deny list, applied on top of whatever
@@ -598,6 +730,9 @@ func newModel(ctx context.Context, r *runner, q *msgQueue, th *theme, md *mdRend
 		historyIndex:   -1,
 		welcomeStyle:   welcomeDefault,
 		promptStyle:    promptDefault,
+		toolDisplay:    toolDisplayGrouped,
+		animations:     true,
+		userAlign:      userAlignRight,
 		modelID:        modelID,
 		cwd:            cwd,
 		newSession:     createSession,
@@ -854,6 +989,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		refresh := false
 		if m.working || m.discovering != "" {
 			m.spinnerFrame = (m.spinnerFrame + 1) % len(spinnerFrames)
+			// A live thinking block gets one walking rail cell per tick; completed
+			// blocks keep their cache, so this is free once reasoning ends.
+			m.transcript.advanceThinkingRail()
 			refresh = true
 		}
 		if m.showWelcome() && m.welcomeStyle.animated() {
@@ -1128,20 +1266,23 @@ func (m *model) onKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.customize.active {
 		switch ks {
 		case "up":
-			m.customize.move(-1)
+			m.moveCustomize(-1)
 		case "down":
-			m.customize.move(1)
+			m.moveCustomize(1)
 		case "enter", "right":
 			return m.confirmCustomize()
 		case "left":
 			if m.customize.level == 1 {
+				m.restoreCustomizePreview()
 				m.customize.backToGroups()
 			}
 		case "esc":
 			if m.customize.level == 1 {
+				m.restoreCustomizePreview()
 				m.customize.backToGroups()
 				return m, nil
 			}
+			m.restoreCustomizePreview()
 			m.customize.close()
 			m.statusMsg = "Customization cancelled."
 			m.updateLayout()
@@ -1492,7 +1633,7 @@ func (m *model) scrollPicker(delta int) {
 	case m.effort.active:
 		m.effort.move(delta)
 	case m.customize.active:
-		m.customize.move(delta)
+		m.moveCustomize(delta)
 	case m.providers.active:
 		m.providers.move(delta)
 	case m.exportPick.active:
@@ -1847,6 +1988,15 @@ func (m *model) submit(mode submissionMode) (tea.Model, tea.Cmd) {
 // text the user actually typed. (The loop also emits message_start for this
 // user message, but onAgentEvent skips RoleUser to avoid a duplicate.)
 func (m *model) startRun(display string, um types.Message) (tea.Model, tea.Cmd) {
+	// Only an actually sent prompt materializes a session file. A failure
+	// here leaves the transcript untouched so the user can retry.
+	if m.ensureSession != nil {
+		if err := m.ensureSession(); err != nil {
+			m.statusMsg = "Could not create session: " + err.Error()
+			m.updateLayout()
+			return m, nil
+		}
+	}
 	m.transcript.addUser(display)
 	m.refreshViewport()
 	runCtx, cancel := context.WithCancel(m.ctx)
@@ -1957,6 +2107,7 @@ func (m *model) runCommand(text string) (tea.Model, tea.Cmd) {
 	case commandProviders:
 		return m.openProviderPicker()
 	case commandCustomize:
+		m.restoreCustomizePreview()
 		m.customize.open()
 		m.statusMsg = "Choose a customization group."
 		m.updateLayout()
@@ -2055,11 +2206,54 @@ func (m *model) confirmCustomize() (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.customize.openGroup(group, m.currentCustomizeChoice(group))
+		m.previewCustomizeTheme()
 		m.statusMsg = "Choose a " + customizeGroups[group].label + " option."
 		m.updateLayout()
 		return m, nil
 	}
 	return m.applyCustomizeSelection()
+}
+
+// moveCustomize moves the /customize cursor and previews theme colors live, so
+// each palette can be judged on the interface behind the open panel. Nothing is
+// persisted until the choice is confirmed with enter.
+func (m *model) moveCustomize(delta int) {
+	m.customize.move(delta)
+	m.previewCustomizeTheme()
+}
+
+// previewCustomizeTheme applies the highlighted theme without saving it. The
+// theme active when previewing began is remembered so cancelling can restore it.
+func (m *model) previewCustomizeTheme() {
+	if m.customize.level != 1 || customizeGroups[m.customize.group].section != sectionTheme {
+		m.restoreCustomizePreview()
+		return
+	}
+	row := m.customize.selected()
+	if row.section != sectionTheme {
+		m.restoreCustomizePreview()
+		return
+	}
+	if !m.customize.previewing {
+		m.customize.previewing = true
+		m.customize.previewTheme = m.themeName
+	}
+	if name := normalizeThemeName(row.themeName); name != m.themeName {
+		m.setTheme(name)
+	}
+}
+
+// restoreCustomizePreview undoes an uncommitted live theme preview.
+func (m *model) restoreCustomizePreview() {
+	if !m.customize.previewing {
+		return
+	}
+	name := m.customize.previewTheme
+	m.customize.previewing = false
+	m.customize.previewTheme = ""
+	if name != "" && normalizeThemeName(name) != m.themeName {
+		m.setTheme(name)
+	}
 }
 
 // currentCustomizeChoice reports the index of the choice a group is currently
@@ -2089,17 +2283,84 @@ func (m *model) applyCustomizeSelection() (tea.Model, tea.Cmd) {
 	if row.section == sectionComposer {
 		return m.applyPromptStyle(row)
 	}
+	if row.section == sectionToolDisplay {
+		return m.applyToolDisplay(row)
+	}
+	if row.section == sectionAnimations {
+		return m.applyAnimations(row)
+	}
+	if row.section == sectionUserMessages {
+		return m.applyUserAlign(row)
+	}
 	return m.applyWelcomeStyle(row)
+}
+
+// applyUserAlign persists the chat-bubble choice and reflows cached user
+// blocks immediately.
+func (m *model) applyUserAlign(row customizeRow) (tea.Model, tea.Cmd) {
+	if m.saveUserAlign != nil {
+		if err := m.saveUserAlign(row.userAlign); err != nil {
+			m.statusMsg = "Could not save customization: " + err.Error()
+			return m, nil
+		}
+	}
+	m.userAlign = row.userAlign
+	m.transcript.setUserAlign(row.userAlign)
+	m.customize.close()
+	m.statusMsg = "User messages set to " + row.label + "."
+	m.updateLayout()
+	return m, nil
+}
+
+// applyAnimations persists the motion choice and applies it to the live
+// transcript so pending rows switch between spinner and static marker at once.
+func (m *model) applyAnimations(row customizeRow) (tea.Model, tea.Cmd) {
+	if m.saveAnimations != nil {
+		if err := m.saveAnimations(row.animations); err != nil {
+			m.statusMsg = "Could not save customization: " + err.Error()
+			return m, nil
+		}
+	}
+	m.animations = row.animations
+	m.transcript.setAnimations(row.animations)
+	m.customize.close()
+	label := "Off"
+	if row.animations {
+		label = "On"
+	}
+	m.statusMsg = "Animations set to " + label + "."
+	m.updateLayout()
+	return m, nil
+}
+
+// applyToolDisplay persists the transcript tool layout and applies it to the
+// live transcript so the next render reflows without a restart.
+func (m *model) applyToolDisplay(row customizeRow) (tea.Model, tea.Cmd) {
+	if m.saveToolDisplay != nil {
+		if err := m.saveToolDisplay(row.toolDisplay); err != nil {
+			m.statusMsg = "Could not save customization: " + err.Error()
+			return m, nil
+		}
+	}
+	m.toolDisplay = row.toolDisplay
+	m.transcript.setGroupTools(row.toolDisplay == toolDisplayGrouped)
+	m.customize.close()
+	m.statusMsg = "Tool display set to " + row.label + "."
+	m.updateLayout()
+	return m, nil
 }
 
 func (m *model) applyTheme(row customizeRow) (tea.Model, tea.Cmd) {
 	name := normalizeThemeName(row.themeName)
 	if m.saveTheme != nil {
 		if err := m.saveTheme(name); err != nil {
+			m.restoreCustomizePreview()
 			m.statusMsg = "Could not save customization: " + err.Error()
 			return m, nil
 		}
 	}
+	m.customize.previewing = false
+	m.customize.previewTheme = ""
 	m.setTheme(name)
 	m.customize.close()
 	m.statusMsg = "Theme set to " + row.label + "."
@@ -3356,10 +3617,25 @@ func (m *model) renderCustomizeChoices(height int) string {
 // rowIsCurrent reports whether a row holds the value its group is set to.
 func (m *model) rowIsCurrent(row customizeRow) bool {
 	if row.section == sectionTheme {
-		return normalizeThemeName(m.themeName) == row.themeName
+		// While previewing, "current" keeps marking the saved theme; the cursor
+		// already shows which previewed palette is on screen.
+		name := m.themeName
+		if m.customize.previewing {
+			name = m.customize.previewTheme
+		}
+		return normalizeThemeName(name) == row.themeName
 	}
 	if row.section == sectionComposer {
 		return row.prompt == m.promptStyle
+	}
+	if row.section == sectionToolDisplay {
+		return normalizeToolDisplay(string(m.toolDisplay)) == row.toolDisplay
+	}
+	if row.section == sectionAnimations {
+		return row.animations == m.animations
+	}
+	if row.section == sectionUserMessages {
+		return normalizeUserAlign(string(m.userAlign)) == row.userAlign
 	}
 	return row.welcome == m.welcomeStyle
 }

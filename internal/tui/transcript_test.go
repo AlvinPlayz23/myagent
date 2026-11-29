@@ -169,7 +169,7 @@ func TestRenderToolShowsMarkerAndMetadata(t *testing.T) {
 	tr.endTool("call", types.TextResult("line one\nline two", nil), false)
 
 	plain := ansi.Strip(tr.renderTool(b, 80))
-	if !strings.Contains(plain, "   ✓ read main.go") {
+	if !strings.Contains(plain, "   → read main.go") {
 		t.Fatalf("missing OpenCode-style tool row: %q", plain)
 	}
 	// endTool overwrites the pinned duration with the real elapsed time, so
@@ -184,6 +184,7 @@ func TestRenderToolShowsMarkerAndMetadata(t *testing.T) {
 
 func TestRenderToolPendingHasNoMetadata(t *testing.T) {
 	tr := newTranscript(newTheme(), newMDRenderer())
+	tr.setAnimations(false)
 	tr.startTool("call", "bash", map[string]any{"command": "go test ./..."})
 	plain := ansi.Strip(tr.renderTool(tr.blocks[0], 80))
 	if strings.Contains(plain, "└") {
@@ -204,34 +205,31 @@ func TestFoldReadsCollapsesConsecutiveReads(t *testing.T) {
 	}
 
 	out := ansi.Strip(tr.render(80))
-	if !strings.Contains(out, "   ✓ read 3 files") {
-		t.Fatalf("reads were not folded: %q", out)
-	}
-	for _, path := range []string{"a.go", "b.go", "c.go"} {
-		if !strings.Contains(out, path) {
-			t.Fatalf("folded reads missing path %q: %q", path, out)
-		}
+	if !strings.Contains(out, "→ read ×3") || !strings.Contains(out, "└ → read 3 files") {
+		t.Fatalf("reads were not grouped: %q", out)
 	}
 
 	// ctrl+o restores the individual read blocks.
 	tr.toggleExpand()
 	expanded := ansi.Strip(tr.render(80))
-	if strings.Contains(expanded, "   ✓ read 3 files") {
-		t.Fatalf("expanded view kept the fold: %q", expanded)
+	if strings.Contains(expanded, "→ read ×3") {
+		t.Fatalf("expanded view kept the group: %q", expanded)
 	}
-	if !strings.Contains(expanded, "   ✓ read a.go") {
-		t.Fatalf("expanded view missing individual read: %q", expanded)
+	for _, path := range []string{"a.go", "b.go", "c.go"} {
+		if !strings.Contains(expanded, "   → read "+path) {
+			t.Fatalf("expanded view missing individual read %q: %q", path, expanded)
+		}
 	}
 }
 
-func TestFoldReadsSkipsIncompleteAndDuplicateRuns(t *testing.T) {
+func TestGroupIncludesPendingButSkipsDuplicateRuns(t *testing.T) {
 	tr := newTranscript(newTheme(), newMDRenderer())
-	// A pending read breaks the run.
+	// A pending read joins the run so the group header can spin.
 	tr.startTool("p1", "read", map[string]any{"path": "a.go"})
 	tr.startTool("p2", "read", map[string]any{"path": "b.go"})
 	tr.endTool("p2", types.TextResult("x", nil), false)
-	if fold := tr.foldReads(0); fold != nil {
-		t.Fatalf("folded a pending read: %+v", fold)
+	if group := tr.groupAt(0); group == nil || group.end != 1 {
+		t.Fatalf("pending read did not join the group: %+v", group)
 	}
 
 	// Duplicate paths stay separate.
@@ -240,8 +238,8 @@ func TestFoldReadsSkipsIncompleteAndDuplicateRuns(t *testing.T) {
 		tr2.startTool(id, "read", map[string]any{"path": "same.go"})
 		tr2.endTool(id, types.TextResult("x", nil), false)
 	}
-	if fold := tr2.foldReads(0); fold != nil {
-		t.Fatalf("folded duplicate-path reads: %+v", fold)
+	if group := tr2.groupAt(0); group != nil {
+		t.Fatalf("grouped duplicate-path reads: %+v", group)
 	}
 }
 
@@ -323,6 +321,7 @@ func TestLongSingleLineBlocksWrapToWidth(t *testing.T) {
 
 func TestMessageComponentsUseOpenCodeLayout(t *testing.T) {
 	tr := newTranscript(newTheme(), newMDRenderer())
+	tr.setAnimations(false)
 	tr.addUser("user message")
 	user := ansi.Strip(tr.renderBlock(tr.blocks[0], 40))
 	if !strings.Contains(user, "┃ user message") {
@@ -345,7 +344,7 @@ func TestMessageComponentsUseOpenCodeLayout(t *testing.T) {
 	tr.beginThinking()
 	tr.appendThinkingDelta("reasoning")
 	thinking := ansi.Strip(tr.renderBlock(tr.blocks[len(tr.blocks)-1], 40))
-	if !strings.Contains(thinking, "   ✻ Thinking") || !strings.Contains(thinking, "   │ reasoning") {
+	if !strings.Contains(thinking, "   Thinking") || !strings.Contains(thinking, "   ┊ reasoning") {
 		t.Fatalf("thinking block missing indented header and rail: %q", thinking)
 	}
 }

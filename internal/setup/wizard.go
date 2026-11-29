@@ -111,6 +111,13 @@ func newWizardModel() *wizardModel {
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
+	// A fresh config (or one that predates schema versions) gets the current
+	// shape up front. Load migrates existing files and leaves explicit choices,
+	// such as "websearch": false, untouched.
+	if cfg.ConfigVersion == 0 {
+		cfg.ConfigVersion = config.CurrentConfigVersion
+		cfg.WebSearch = &config.WebSearchConfig{}
+	}
 	ctx := context.Background()
 	m := &wizardModel{cfg: cfg, ctx: ctx}
 	if dir, dirErr := config.Dir(); dirErr == nil {

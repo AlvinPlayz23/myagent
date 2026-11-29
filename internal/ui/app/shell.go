@@ -340,6 +340,9 @@ func (s *Shell) Sync() {
 
 	welcome := s.host.KitShowWelcome()
 	s.syncChrome(elapsed)
+	if host, ok := s.host.(interface{ KitAdvanceAnimations(time.Duration) }); ok {
+		host.KitAdvanceAnimations(elapsed)
+	}
 	s.syncJump(welcome)
 	s.syncPicker()
 	s.syncDock()

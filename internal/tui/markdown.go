@@ -219,8 +219,6 @@ var (
 	// mdRenderedMarker matches the marker glamour prints: a bullet, an
 	// ordered number, or a task checkbox.
 	mdRenderedMarker = regexp.MustCompile(`^(\s*)(•|\d+\.|\[[^\]]*\])\s`)
-	// mdSGRSuffix matches a trailing ANSI SGR sequence.
-	mdSGRSuffix = regexp.MustCompile("\x1b\\[[0-9;]*m$")
 )
 
 // maxMarkerWidth returns the widest list marker prefix in the markdown source,
@@ -280,30 +278,60 @@ func finalizeMarkdown(rendered string) string {
 	return hangListContinuations(out)
 }
 
-// trimTrailingPadding removes the ANSI-styled space runs glamour's margin
-// writer appends to pad every line to the full width. A trailing reset is kept
-// so the style state never leaks into the next line's indentation.
-func trimTrailingPadding(line string) string {
-	trimmed := line
-	reset := false
-	for {
-		if strings.HasSuffix(trimmed, " ") || strings.HasSuffix(trimmed, "\t") {
-			trimmed = trimmed[:len(trimmed)-1]
+// trailingSGR reports the start index of a CSI SGR sequence that ends s, i.e.
+// the last bytes match ESC '[' params 'm'. This is a hand-written scan rather
+// than a regexp: glamour pads every line to the full width, so this runs on
+// hundreds of long lines per render, and an unanchored regexp at the end of a
+// string makes Go's engine try every start position (measured at ~95% of all
+// markdown render time).
+func trailingSGR(s string) (int, bool) {
+	if len(s) < 3 || s[len(s)-1] != 'm' {
+		return 0, false
+	}
+	i := len(s) - 1
+	for i > 0 {
+		c := s[i-1]
+		if (c >= '0' && c <= '9') || c == ';' {
+			i--
 			continue
 		}
-		loc := mdSGRSuffix.FindStringIndex(trimmed)
-		if loc == nil || loc[1] != len(trimmed) {
+		break
+	}
+	if i == 0 || s[i-1] != '[' {
+		return 0, false
+	}
+	i--
+	if i == 0 || s[i-1] != 0x1b {
+		return 0, false
+	}
+	return i - 1, true
+}
+
+// trimTrailingPadding removes the ANSI-styled space runs glamour's margin
+// writer appends to pad every line to the full width. A trailing reset is kept
+// so the style state never leaks into the next line's indentation. It trims in
+// a single backward pass, so the cost is linear in the line length.
+func trimTrailingPadding(line string) string {
+	end := len(line)
+	reset := false
+	for {
+		if end > 0 && (line[end-1] == ' ' || line[end-1] == '\t') {
+			end--
+			continue
+		}
+		start, ok := trailingSGR(line[:end])
+		if !ok {
 			break
 		}
-		if seq := trimmed[loc[0]:loc[1]]; seq == "\x1b[0m" || seq == "\x1b[m" {
+		if seq := line[start:end]; seq == "\x1b[0m" || seq == "\x1b[m" {
 			reset = true
 		}
-		trimmed = trimmed[:loc[0]]
+		end = start
 	}
-	if reset && trimmed != "" {
-		trimmed += "\x1b[0m"
+	if reset && end > 0 {
+		return line[:end] + "\x1b[0m"
 	}
-	return trimmed
+	return line[:end]
 }
 
 // markerPos tracks one nesting level of a rendered list: where its marker

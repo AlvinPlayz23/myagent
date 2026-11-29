@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -37,6 +38,13 @@ type KitBlock interface {
 // on KitBlock (fake/test blocks keep the two-method contract).
 type KitBlockKind interface {
 	KitKind() string
+}
+
+// KitBlockClicker is the optional click extension for block runs that own an
+// interaction, such as a thinking header toggling its own expansion. When it
+// consumes a click the shell skips starting a text selection.
+type KitBlockClicker interface {
+	KitClick(row, col int) bool
 }
 
 // KitTab is one chip in the session rail. The app shell hides the rail until
@@ -246,6 +254,16 @@ func (m *model) initKit() {
 	m.kit = kitFactory(m)
 }
 
+// KitAdvanceAnimations lets the shell drive the pending-tool spinner from its
+// existing frame clock. It is a no-op with motion disabled or no pending tools,
+// so idle frames still compose nothing.
+func (m *model) KitAdvanceAnimations(d time.Duration) {
+	if m.transcript == nil {
+		return
+	}
+	m.transcript.advanceAnimations(d)
+}
+
 // KitTranscriptRev reports the transcript mutation revision. Sync uses it to
 // mark the shell dirty exactly once per event batch.
 func (m *model) KitTranscriptRev() int { return m.transcript.rev }
@@ -292,7 +310,7 @@ func (m *model) KitWelcome(width, height int) string {
 }
 
 // KitBlocks mirrors transcript.render's visible block sequence, including
-// folded read runs and hidden thinking blocks.
+// grouped tool runs and hidden thinking blocks.
 func (m *model) KitBlocks() []KitBlock {
 	t := m.transcript
 	out := make([]KitBlock, 0, len(t.blocks))
@@ -301,9 +319,9 @@ func (m *model) KitBlocks() []KitBlock {
 		if b.kind == blockThinking && !t.showThinking {
 			continue
 		}
-		if fold := t.foldReads(i); !t.expanded && fold != nil {
-			out = append(out, &kitFoldRun{t: t, fold: fold})
-			i = fold.end
+		if group := t.groupAt(i); group != nil {
+			out = append(out, &kitGroupRun{t: t, group: group})
+			i = group.end
 			continue
 		}
 		out = append(out, &kitBlockRun{t: t, b: b})
@@ -318,6 +336,16 @@ type kitBlockRun struct {
 
 func (r *kitBlockRun) Render(width int) string { return r.t.renderBlock(r.b, width) }
 func (r *kitBlockRun) Rev() int                { return r.t.rev }
+
+// KitClick toggles a thinking block when its header row is clicked. Other
+// blocks and body rows leave the click to the text-selection machinery.
+func (r *kitBlockRun) KitClick(row, col int) bool {
+	if r.b.kind != blockThinking || row != 0 || col < 0 {
+		return false
+	}
+	r.t.toggleThinkingBlock(r.b)
+	return true
+}
 
 // KitKind names the block for optional shell chrome (tool hover, thinking).
 func (r *kitBlockRun) KitKind() string {
@@ -339,16 +367,16 @@ func (r *kitBlockRun) KitKind() string {
 	}
 }
 
-type kitFoldRun struct {
-	t    *transcript
-	fold *readFold
+type kitGroupRun struct {
+	t     *transcript
+	group *toolGroup
 }
 
-func (r *kitFoldRun) Render(int) string { return r.t.renderFoldedReads(r.fold) }
-func (r *kitFoldRun) Rev() int          { return r.t.rev }
+func (r *kitGroupRun) Render(width int) string { return r.t.renderToolGroup(r.group, width) }
+func (r *kitGroupRun) Rev() int                { return r.t.rev }
 
-// KitKind marks a folded read run as tools for the hover treatment.
-func (r *kitFoldRun) KitKind() string { return "tool" }
+// KitKind marks a grouped tool run as tools for the hover treatment.
+func (r *kitGroupRun) KitKind() string { return "tool" }
 
 // KitComposer renders the existing textarea chrome at the shell width.
 func (m *model) KitComposer(width int) string { return m.renderComposerAt(width) }
@@ -614,7 +642,7 @@ func (m *model) renderComposerAt(width int) string {
 		if profile := strings.TrimSpace(m.activeProfile); profile != "" {
 			label = accent.Background(t.Background.Raised.Base.Color()).Render(profile) + surface.Render("  ")
 		}
-		label += surface.Render(m.modelID)
+		label += muted.Background(t.Background.Raised.Base.Color()).Render(m.modelID)
 		if effort := m.effortLabel(); effort != "" && effort != "default" {
 			label += surface.Render("  ") + muted.Background(t.Background.Raised.Base.Color()).Render(effort)
 		}

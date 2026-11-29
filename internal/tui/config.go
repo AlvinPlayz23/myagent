@@ -20,6 +20,36 @@ func (m *model) configurePersistedSettings(persisted *config.Config) {
 	}
 	m.promptStyle = normalizePromptStyle(persisted.PromptStyle)
 	m.themeName = normalizeThemeName(persisted.Theme)
+	m.toolDisplay = normalizeToolDisplay(persisted.ToolDisplay)
+	if m.transcript != nil {
+		m.transcript.setGroupTools(m.toolDisplay == toolDisplayGrouped)
+	}
+	m.saveToolDisplay = func(value toolDisplay) error {
+		return config.Update(func(cfg *config.Config) error {
+			cfg.ToolDisplay = string(value)
+			return nil
+		})
+	}
+	m.animations = persisted.AnimationsEnabled()
+	if m.transcript != nil {
+		m.transcript.setAnimations(m.animations)
+	}
+	m.saveAnimations = func(on bool) error {
+		return config.Update(func(cfg *config.Config) error {
+			cfg.Animations = &on
+			return nil
+		})
+	}
+	m.userAlign = normalizeUserAlign(persisted.UserAlign)
+	if m.transcript != nil {
+		m.transcript.setUserAlign(m.userAlign)
+	}
+	m.saveUserAlign = func(align userAlign) error {
+		return config.Update(func(cfg *config.Config) error {
+			cfg.UserAlign = string(align)
+			return nil
+		})
+	}
 	if m.th != nil {
 		m.setTheme(m.themeName)
 	}

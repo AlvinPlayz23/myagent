@@ -36,6 +36,10 @@ func NewShellTool(def ToolDef, cwd, sessionID string) *ShellTool {
 	return &ShellTool{Def: def, Cwd: cwd, SessionID: sessionID}
 }
 
+// SetSessionID rebinds the {{.sessionId}} template value. Interactive sessions
+// are created lazily on the first prompt, after shell tools were registered.
+func (t *ShellTool) SetSessionID(id string) { t.SessionID = id }
+
 // SetDeny installs a pre-exec deny check (profile bashDeny). A non-nil error
 // from fn aborts execution and is returned as the Execute error.
 func (t *ShellTool) SetDeny(fn func(command string) error) {

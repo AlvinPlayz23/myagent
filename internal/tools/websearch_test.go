@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 )
 
@@ -53,7 +54,7 @@ func TestWebSearchToolKeylessRequestAndFormatting(t *testing.T) {
 			t.Errorf("decode body: %v", err)
 		}
 		webSearchJSON(w, `{"results":[`+
-			`{"title":"Go 1.26","url":"https://go.dev","content":"Release notes"},`+
+			`{"title":"Go 1.26","url":"https://go.dev","content":"Release notes","published_date":"Tue, 11 Mar 2025 17:00:00 GMT"},`+
 			`{"title":"","url":"https://example.com","content":""}`+
 			`]}`)
 	}, WebSearchOptions{})
@@ -65,12 +66,18 @@ func TestWebSearchToolKeylessRequestAndFormatting(t *testing.T) {
 	if !called.Load() {
 		t.Fatal("search endpoint was not called")
 	}
-	if got.Query != "latest go release" || got.SearchDepth != "basic" || got.ChunksPerSource != 3 || got.MaxResults != webSearchMaxResults {
+	if got.Query != "latest go release" || got.SearchDepth != "basic" || got.ChunksPerSource != 3 ||
+		got.MaxResults != webSearchMaxResults || !got.IncludePublishedDate {
 		t.Fatalf("request body = %+v", got)
 	}
 
 	text := res.Content[0].Text
-	for _, want := range []string{"## [Go 1.26](https://go.dev)", "Release notes", "## [https://example.com](https://example.com)"} {
+	for _, want := range []string{
+		"## [Go 1.26](https://go.dev)",
+		"Published: 2025-03-11T17:00:00Z",
+		"Release notes",
+		"## [https://example.com](https://example.com)",
+	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("output missing %q:\n%s", want, text)
 		}
@@ -84,6 +91,37 @@ func TestWebSearchToolKeylessRequestAndFormatting(t *testing.T) {
 	}
 	if details.Results[0].URL != "https://go.dev" || details.Results[0].Title != "Go 1.26" {
 		t.Fatalf("first result = %+v", details.Results[0])
+	}
+	wantPublished := time.Date(2025, 3, 11, 17, 0, 0, 0, time.UTC)
+	if details.Results[0].Published == nil || !details.Results[0].Published.Equal(wantPublished) {
+		t.Fatalf("first published = %v, want %v", details.Results[0].Published, wantPublished)
+	}
+	if details.Results[1].Published != nil {
+		t.Fatalf("second published = %v, want nil", details.Results[1].Published)
+	}
+}
+
+func TestWebSearchToolSanitizesResultMarkup(t *testing.T) {
+	tool := newTestWebSearch(t, func(w http.ResponseWriter, r *http.Request) {
+		webSearchJSON(w, `{"results":[`+
+			`{"title":"evil](https://evil.example)","url":"https://good.example/a)b","content":"before\u001b[31mred\u001b[0m\nafter"}`+
+			`]}`)
+	}, WebSearchOptions{})
+
+	res, err := tool.Execute(context.Background(), "", map[string]any{"query": "q"})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	text := res.Content[0].Text
+	if strings.Contains(text, "\x1b") {
+		t.Fatalf("output contains a terminal escape:\n%s", text)
+	}
+	wantLink := `## [evil\](https://evil.example)](https://good.example/a%29b)`
+	if !strings.Contains(text, wantLink) {
+		t.Fatalf("markdown was not escaped; want %q:\n%s", wantLink, text)
+	}
+	if !strings.Contains(text, "after") {
+		t.Fatalf("content was lost:\n%s", text)
 	}
 }
 
@@ -136,22 +174,59 @@ func TestWebSearchToolEmptyResults(t *testing.T) {
 }
 
 func TestWebSearchToolHTTPErrors(t *testing.T) {
+	t.Setenv(webSearchAPIKeyEnv, "")
 	cases := []struct {
+		name   string
 		status int
-		want   string
+		apiKey string
+		want   []string
 	}{
-		{http.StatusUnauthorized, "authentication failed (HTTP 401)"},
-		{http.StatusTooManyRequests, "rate limited (HTTP 429)"},
-		{http.StatusInternalServerError, "request failed (HTTP 500)"},
+		{
+			name:   "401 keyless",
+			status: http.StatusUnauthorized,
+			want:   []string{"authentication failed (HTTP 401)", "configured apiKey or TAVILY_API_KEY"},
+		},
+		{
+			name:   "429 keyless",
+			status: http.StatusTooManyRequests,
+			want:   []string{"rate limited (HTTP 429)", "websearch block or TAVILY_API_KEY"},
+		},
+		{
+			name:   "401 configured key",
+			status: http.StatusUnauthorized,
+			apiKey: "tvly-config",
+			want:   []string{"authentication failed (HTTP 401)", "configured apiKey or TAVILY_API_KEY"},
+		},
+		{
+			name:   "429 configured key",
+			status: http.StatusTooManyRequests,
+			apiKey: "tvly-config",
+			want:   []string{"rate limited (HTTP 429)", "websearch block or TAVILY_API_KEY"},
+		},
+		{
+			name:   "500",
+			status: http.StatusInternalServerError,
+			want:   []string{"request failed (HTTP 500)"},
+		},
 	}
 	for _, tc := range cases {
-		tool := newTestWebSearch(t, func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(tc.status)
-		}, WebSearchOptions{})
-		_, err := tool.Execute(context.Background(), "", map[string]any{"query": "q"})
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("status %d: error = %v, want %q", tc.status, err, tc.want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			tool := newTestWebSearch(t, func(w http.ResponseWriter, r *http.Request) {
+				if tc.apiKey != "" && r.Header.Get("Authorization") != "Bearer "+tc.apiKey {
+					t.Errorf("Authorization = %q, want Bearer %s", r.Header.Get("Authorization"), tc.apiKey)
+				}
+				w.WriteHeader(tc.status)
+			}, WebSearchOptions{APIKey: tc.apiKey})
+			_, err := tool.Execute(context.Background(), "", map[string]any{"query": "q"})
+			if err == nil {
+				t.Fatal("Execute succeeded, want error")
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("status %d: error = %v, want %q", tc.status, err, want)
+				}
+			}
+		})
 	}
 }
 
