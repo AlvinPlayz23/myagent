@@ -1,0 +1,199 @@
+const std = @import("std");
+const platform = @import("platform/window.zig");
+const render = @import("render/renderer.zig");
+const text = @import("text/text.zig");
+const ui = @import("view.zig");
+const visual = @import("style/visual.zig");
+
+pub const Options = struct {
+    window: platform.Options = .{},
+    clear: render.Color = render.Color.rgb(0x111a24),
+    font_path: [:0]const u8 = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    focus_color: render.Color = render.Color.rgb(0x87dbfb),
+};
+
+/// Rebuilds the view on application state changes or resize; input state is kept by semantic ID.
+pub fn run(
+    comptime State: type,
+    allocator: std.mem.Allocator,
+    options: Options,
+    state: *State,
+    comptime build: fn (*State, *ui.View) anyerror!void,
+    comptime action: fn (*State, ui.SemanticId) void,
+) !void {
+    var window = try platform.Window.init(options.window);
+    defer window.deinit();
+    var renderer = try render.Renderer.init(allocator);
+    defer renderer.deinit();
+    var font = try text.Font.init(allocator, options.font_path);
+    defer font.deinit();
+    var view = ui.View.init(allocator);
+    defer view.deinit();
+
+    try rebuild(&view, &font, window.extent, state, build);
+    try redraw(&view, &font, &renderer, &window, options);
+    while (true) {
+        const event: ?ui.Event = switch (window.nextEvent()) {
+            .close => return,
+            .resize => blk: {
+                try rebuild(&view, &font, window.extent, state, build);
+                break :blk null;
+            },
+            .redraw => null,
+            .pointer_move => |p| .{ .pointer_move = .{ .x = p.x, .y = p.y } },
+            .pointer_down => |p| .{ .pointer_down = .{ .x = p.x, .y = p.y } },
+            .pointer_up => |p| .{ .pointer_up = .{ .x = p.x, .y = p.y } },
+            .pointer_leave => .pointer_leave,
+            .focus_lost => .focus_lost,
+            .tab => |reverse| .{ .tab = if (reverse) .backward else .forward },
+            .activate, .activate_space => .activate,
+            else => continue,
+        };
+        if (event) |input| {
+            const focused = view.focused;
+            const hover_target = view.hover_target;
+            const pressed = view.pressed;
+            if (view.handle(input)) |id| {
+                action(state, id);
+                try rebuild(&view, &font, window.extent, state, build);
+            } else if (view.focused == focused and view.hover_target == hover_target and view.pressed == pressed) continue;
+        }
+        try redraw(&view, &font, &renderer, &window, options);
+    }
+}
+
+fn rebuild(view: *ui.View, font: *text.Font, extent: platform.WindowExtent, state: anytype, build: anytype) !void {
+    view.begin();
+    try build(state, view);
+    if (view.getNodes().len > 0) {
+        for (view.getNodes(), 0..) |node, index| {
+            if (index != 0 and node.parent == null) return error.MultipleViewRoots;
+            if (node.text.len == 0) continue;
+            const measured = try font.measureStyled(node.text, node.font_size, null, node.font_weight);
+            view.setIntrinsicSize(index, .{ .w = measured.w, .h = measured.h });
+        }
+        try view.computeLayout(0, .{ .w = @floatFromInt(extent.width), .h = @floatFromInt(extent.height) });
+    }
+    view.finish();
+}
+
+fn redraw(view: *const ui.View, font: *text.Font, renderer: *render.Renderer, window: *platform.Window, options: Options) !void {
+    renderer.begin(window.extent.width, window.extent.height, options.clear);
+    for (view.getNodes(), 0..) |node, index| {
+        const box: render.Rect = .{ .x = node.box.x, .y = node.box.y, .w = node.box.w, .h = node.box.h };
+        if (box.w <= 0 or box.h <= 0) continue;
+        const appearance = appearanceFor(node, .{
+            .hovered = view.isHovered(index),
+            .focused = view.isFocused(index),
+            .pressed = view.isPressed(index),
+        }, options.focus_color);
+        const paint = appearance.paint;
+        if (paint.fill.a > 0 or (paint.border_width > 0 and paint.border_color.a > 0) or paint.shadow != null)
+            try renderer.rect(box, paint, null);
+        if (node.text.len > 0) {
+            const padding = node.layout.padding;
+            var bounds: render.Rect = .{
+                .x = box.x + padding.left,
+                .y = box.y + padding.top,
+                .w = box.w - padding.left - padding.right,
+                .h = box.h - padding.top - padding.bottom,
+            };
+            if (bounds.w <= 0 or bounds.h <= 0) continue;
+            const alignment: ui.TextAlign = if (node.kind == .button and node.text_align == .left) .center else node.text_align;
+            if (alignment != .left or node.kind == .button) {
+                const measured = try font.measureStyled(node.text, node.font_size, bounds.w, node.font_weight);
+                // Keep wrapped lines left-aligned until per-line alignment is available.
+                if (node.intrinsic_size.w <= bounds.w) {
+                    const free = @max(0, bounds.w - measured.w);
+                    const inset = if (alignment == .right) free else free * 0.5;
+                    bounds.x += inset;
+                }
+                if (node.kind == .button or alignment == .center)
+                    bounds.y += @max(0, (bounds.h - measured.h) * 0.5);
+            }
+            try font.drawStyled(renderer, node.text, bounds, node.font_size, appearance.text_color, box, node.font_weight);
+        }
+    }
+    renderer.flush();
+    window.present();
+}
+
+const Interaction = struct {
+    hovered: bool = false,
+    focused: bool = false,
+    pressed: bool = false,
+};
+
+fn appearanceFor(node: ui.Node, input: Interaction, focus_color: render.Color) visual.Appearance {
+    var result: visual.Appearance = .{ .paint = node.paint, .text_color = node.text_color, .opacity = node.opacity };
+    if (node.disabled) {
+        const patch = node.variants.disabled;
+        if (node.kind == .button and patch.opacity == null) {
+            if (patch.fill == null) result.paint.fill.a *= 0.45;
+            if (patch.border_color == null) result.paint.border_color.a *= 0.45;
+            if (patch.text_color == null) result.text_color.a *= 0.5;
+        }
+        result.apply(patch);
+    } else {
+        if (input.hovered) {
+            if (node.kind == .button and node.variants.hover.fill == null)
+                result.paint.fill = tint(result.paint.fill, 1, 0.13);
+            result.apply(node.variants.hover);
+        }
+        if (input.focused) {
+            if (node.kind == .button) {
+                if (node.variants.focus.border_width == null)
+                    result.paint.border_width = @max(result.paint.border_width, 2);
+                if (node.variants.focus.border_color == null)
+                    result.paint.border_color = focus_color;
+            }
+            result.apply(node.variants.focus);
+        }
+        if (input.pressed and input.hovered and node.kind == .button)
+            result.paint.fill = tint(result.paint.fill, 0, 0.20);
+    }
+    result.fade();
+    return result;
+}
+
+fn tint(color: render.Color, target: f32, amount: f32) render.Color {
+    return .{
+        .r = color.r + (target - color.r) * amount,
+        .g = color.g + (target - color.g) * amount,
+        .b = color.b + (target - color.b) * amount,
+        .a = color.a,
+    };
+}
+
+test "button variants merge visual changes without replacing unrelated fields" {
+    var view = ui.View.init(std.testing.allocator);
+    defer view.deinit();
+    const base = render.Color.rgb(0x112233);
+    const text_color = render.Color.rgb(0xffeedd);
+    const hover = render.Color.rgb(0x335577);
+    const border = render.Color.rgb(0x446688);
+    const blue = render.Color.rgb(0x2266aa);
+    _ = try view.add(null, .{
+        .kind = .button,
+        .text_color = text_color,
+        .paint = .{ .fill = base },
+        .variants = .{
+            .hover = .{ .fill = hover },
+            .focus = .{ .border_width = 3, .border_color = border },
+            .disabled = .{ .fill = blue, .opacity = 0.4 },
+        },
+    });
+    var node = view.getNodes()[0];
+    const interaction: Interaction = .{ .hovered = true, .focused = true };
+    const enabled = appearanceFor(node, interaction, base);
+    try std.testing.expectEqual(hover, enabled.paint.fill);
+    try std.testing.expectEqual(border, enabled.paint.border_color);
+    try std.testing.expectEqual(@as(f32, 3), enabled.paint.border_width);
+    try std.testing.expectEqual(text_color, enabled.text_color);
+
+    node.disabled = true;
+    const disabled = appearanceFor(node, interaction, base);
+    try std.testing.expectEqual(render.Color.rgba(0x2266aa, 0.4), disabled.paint.fill);
+    try std.testing.expectEqual(@as(f32, 0), disabled.paint.border_width);
+    try std.testing.expectEqual(@as(f32, 0.4), disabled.text_color.a);
+}
