@@ -1,0 +1,29 @@
+name: justui
+
+on:
+  push:
+    branches: [main]
+    paths: ['justui/**', '.github/workflows/justui.yml']
+  pull_request:
+    paths: ['justui/**', '.github/workflows/justui.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: justui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: '0.15.2'
+          use-cache: false
+      - run: ./scripts/setup-linux.sh
+      - run: zig fmt --check build.zig build.zig.zon src examples
+      - run: zig build test --summary all
+      - run: ./scripts/verify-release.sh
