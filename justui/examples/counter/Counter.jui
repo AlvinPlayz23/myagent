@@ -1,0 +1,16 @@
+<div class="min-h-screen flex flex-col items-center justify-center p-4">
+  <div class="w-full max-w-[460px] flex flex-col gap-4">
+    <p class="text-[13px] text-[#70e3c0]">JUSTUI   /   NATIVE DEMO</p>
+    <div class="flex flex-col gap-4 p-6 bg-[#172638] rounded-[24px] border border-[#395169] shadow-[0_9px_18px_rgba(0,0,0,0.65)]">
+      <p class="text-[25px] text-[#e9f2fb]">Counter</p>
+      <p class="text-[14px] text-[#a2b7cc]">State in Zig. Pixels in OpenGL.</p>
+      <span class="h-[100px] text-[58px] text-[#e9f2fb] text-center bg-[#101d2e] rounded-[15px]">{count}</span>
+      <div class="flex flex-row gap-3">
+        <button id="decrement" on:click={decrement} class="w-0 grow h-11 rounded-[10px] bg-[#253a50] border border-[#395169] text-[14px] text-[#e9f2fb]">−  Decrease</button>
+        <button id="increment" on:click={increment} class="w-0 grow h-11 rounded-[10px] bg-[#70e3c0] text-[14px] text-[#102b28]">+  Increase</button>
+        <button id="reset" on:click={reset} disabled={is_zero} class="w-[78px] h-11 rounded-[10px] bg-[#253a50] border border-[#395169] text-[14px] text-[#e9f2fb]">Reset</button>
+      </div>
+    </div>
+    <p class="text-[11px] text-[#a2b7cc] text-center">TAB TO FOCUS  /  ENTER TO ACTIVATE  /  ESC TO CLOSE</p>
+  </div>
+</div>
