@@ -1,0 +1,236 @@
+const std = @import("std");
+const gpu = @import("../gpu/backend.zig");
+
+pub const atlas_size = gpu.atlas_size;
+
+pub const Rect = struct { x: f32, y: f32, w: f32, h: f32 };
+pub const Point = struct { x: f32, y: f32 };
+
+pub const Color = struct {
+    r: f32,
+    g: f32,
+    b: f32,
+    a: f32 = 1,
+
+    pub const transparent: Color = .{ .r = 0, .g = 0, .b = 0, .a = 0 };
+
+    pub fn rgb(hex: u24) Color {
+        return .{
+            .r = @as(f32, @floatFromInt((hex >> 16) & 0xff)) / 255.0,
+            .g = @as(f32, @floatFromInt((hex >> 8) & 0xff)) / 255.0,
+            .b = @as(f32, @floatFromInt(hex & 0xff)) / 255.0,
+        };
+    }
+
+    pub fn rgba(hex: u24, alpha: f32) Color {
+        var color = rgb(hex);
+        color.a = alpha;
+        return color;
+    }
+};
+
+pub const Shadow = struct {
+    color: Color,
+    blur: f32,
+    offset_x: f32 = 0,
+    offset_y: f32 = 0,
+};
+
+pub const Paint = struct {
+    fill: Color,
+    radius: f32 = 0,
+    border_width: f32 = 0,
+    border_color: Color = Color.transparent,
+    shadow: ?Shadow = null,
+};
+
+const Instance = gpu.Instance;
+const initial_instance_capacity = 10_000;
+
+pub const Renderer = struct {
+    allocator: std.mem.Allocator,
+    backend: gpu.Backend,
+    instances: std.ArrayList(Instance) = .empty,
+    width: u32 = 0,
+    height: u32 = 0,
+
+    pub fn init(allocator: std.mem.Allocator) !Renderer {
+        var backend = try gpu.Backend.init(allocator);
+        errdefer backend.deinit();
+        var instances: std.ArrayList(Instance) = .empty;
+        errdefer instances.deinit(allocator);
+        try instances.ensureTotalCapacity(allocator, initial_instance_capacity);
+        return .{ .allocator = allocator, .backend = backend, .instances = instances };
+    }
+
+    pub fn deinit(self: *Renderer) void {
+        self.backend.deinit();
+        self.instances.deinit(self.allocator);
+        self.* = undefined;
+    }
+
+    pub fn begin(self: *Renderer, width: u32, height: u32, clear: Color) void {
+        self.instances.clearRetainingCapacity();
+        self.width = width;
+        self.height = height;
+        self.backend.begin(width, height, colorArray(clear));
+    }
+
+    pub fn rect(self: *Renderer, bounds: Rect, paint: Paint, clip: ?Rect) !void {
+        if (!positive(bounds)) return;
+        if (paint.shadow) |shadow| {
+            if (shadow.color.a > 0) {
+                const extent = @max(@max(shadow.blur, 0) * 3, 1);
+                const origin_x = bounds.x + shadow.offset_x;
+                const origin_y = bounds.y + shadow.offset_y;
+                try self.addQuad(
+                    .{ .x = origin_x - extent, .y = origin_y - extent, .w = bounds.w + extent * 2, .h = bounds.h + extent * 2 },
+                    origin_x,
+                    origin_y,
+                    .{ .w = bounds.w, .h = bounds.h },
+                    .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+                    shadow.color,
+                    clip,
+                    .{ paint.radius, 0, extent, 0 },
+                    Color.transparent,
+                    shadow.color,
+                    4,
+                );
+            }
+        }
+        try self.addQuad(
+            bounds,
+            bounds.x,
+            bounds.y,
+            .{ .w = bounds.w, .h = bounds.h },
+            .{ .x = 0, .y = 0, .w = 0, .h = 0 },
+            paint.fill,
+            clip,
+            .{ paint.radius, @max(paint.border_width, 0), 0, 0 },
+            paint.border_color,
+            Color.transparent,
+            0,
+        );
+    }
+
+    pub fn glyph(self: *Renderer, bounds: Rect, uv: Rect, color: Color, clip: ?Rect) !void {
+        try self.addTexturedQuad(bounds, uv, color, clip, 1);
+    }
+
+    pub fn image(self: *Renderer, bounds: Rect, uv: Rect, tint: Color, clip: ?Rect) !void {
+        try self.addTexturedQuad(bounds, uv, tint, clip, 2);
+    }
+
+    pub fn texturedQuad(self: *Renderer, bounds: Rect, uv: Rect, tint: Color, clip: ?Rect) !void {
+        try self.image(bounds, uv, tint, clip);
+    }
+
+    pub fn triangle(self: *Renderer, a: Point, b: Point, c: Point, color: Color, clip: ?Rect) !void {
+        try self.instances.ensureUnusedCapacity(self.allocator, 1);
+        const clip_rect = self.effectiveClip(clip);
+        self.instances.appendAssumeCapacity(.{
+            .bounds = .{ 0, 0, 0, 0 },
+            .uv = .{ 0, 0, 0, 0 },
+            .shape_origin = .{ 0, 0 },
+            .size = .{ 0, 0 },
+            .color = colorArray(color),
+            .clip = .{ clip_rect.x, clip_rect.y, clip_rect.w, clip_rect.h },
+            .params = .{ 0, 0, 0, 0 },
+            .border_color = colorArray(Color.transparent),
+            .shadow_color = colorArray(Color.transparent),
+            .triangle_a = .{ a.x, a.y },
+            .triangle_b = .{ b.x, b.y },
+            .triangle_c = .{ c.x, c.y },
+            .mode = 3,
+        });
+    }
+
+    pub fn uploadGlyph(self: *Renderer, x: u32, y: u32, width: u32, height: u32, pixels: []const u8) void {
+        self.backend.uploadGlyph(x, y, width, height, pixels);
+    }
+
+    pub fn uploadRGBA(self: *Renderer, width: u32, height: u32, pixels: []const u8) !void {
+        try self.backend.uploadRGBA(width, height, pixels);
+    }
+
+    pub fn flush(self: *Renderer) void {
+        self.backend.flush(self.instances.items);
+        self.instances.clearRetainingCapacity();
+    }
+
+    fn addTexturedQuad(self: *Renderer, bounds: Rect, uv: Rect, color: Color, clip: ?Rect, mode: f32) !void {
+        if (!positive(bounds)) return;
+        try self.addQuad(
+            bounds,
+            bounds.x,
+            bounds.y,
+            .{ .w = bounds.w, .h = bounds.h },
+            uv,
+            color,
+            clip,
+            .{ 0, 0, 0, 0 },
+            Color.transparent,
+            Color.transparent,
+            mode,
+        );
+    }
+
+    fn addQuad(
+        self: *Renderer,
+        bounds: Rect,
+        shape_x: f32,
+        shape_y: f32,
+        shape_size: struct { w: f32, h: f32 },
+        uv: Rect,
+        color: Color,
+        clip: ?Rect,
+        params: [4]f32,
+        border_color: Color,
+        shadow_color: Color,
+        mode: f32,
+    ) !void {
+        if (!positive(bounds)) return;
+        try self.instances.ensureUnusedCapacity(self.allocator, 1);
+        const clip_rect = self.effectiveClip(clip);
+        self.instances.appendAssumeCapacity(.{
+            .bounds = .{ bounds.x, bounds.y, bounds.w, bounds.h },
+            .uv = .{ uv.x, uv.y, uv.w, uv.h },
+            .shape_origin = .{ shape_x, shape_y },
+            .size = .{ shape_size.w, shape_size.h },
+            .color = colorArray(color),
+            .clip = .{ clip_rect.x, clip_rect.y, clip_rect.w, clip_rect.h },
+            .params = params,
+            .border_color = colorArray(border_color),
+            .shadow_color = colorArray(shadow_color),
+            .triangle_a = .{ 0, 0 },
+            .triangle_b = .{ 0, 0 },
+            .triangle_c = .{ 0, 0 },
+            .mode = mode,
+        });
+    }
+
+    fn effectiveClip(self: *const Renderer, clip: ?Rect) Rect {
+        return clip orelse .{ .x = 0, .y = 0, .w = @floatFromInt(self.width), .h = @floatFromInt(self.height) };
+    }
+};
+
+fn positive(rectangle: Rect) bool {
+    return rectangle.w > 0 and rectangle.h > 0;
+}
+
+fn colorArray(color: Color) [4]f32 {
+    return .{ color.r, color.g, color.b, color.a };
+}
+
+test "rgb colors decode opaque 24-bit hex values" {
+    const color = Color.rgb(0x12abef);
+    try std.testing.expectApproxEqAbs(@as(f32, 0x12) / 255.0, color.r, 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0xab) / 255.0, color.g, 0.00001);
+    try std.testing.expectApproxEqAbs(@as(f32, 0xef) / 255.0, color.b, 0.00001);
+    try std.testing.expectEqual(@as(f32, 1), color.a);
+}
+
+test "rgba preserves an explicit alpha" {
+    const color = Color.rgba(0x336699, 0.25);
+    try std.testing.expectEqual(@as(f32, 0.25), color.a);
+}
