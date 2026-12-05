@@ -1,0 +1,853 @@
+const std = @import("std");
+
+const c = @cImport({
+    @cInclude("gio/gio.h");
+    @cInclude("gtk/gtk.h");
+});
+
+pub const Rect = struct {
+    x: i32 = 0,
+    y: i32 = 0,
+    width: i32 = 0,
+    height: i32 = 0,
+};
+
+pub const Role = enum {
+    alert,
+    button,
+    check_box,
+    dialog,
+    heading,
+    image,
+    label,
+    link,
+    list,
+    list_item,
+    menu,
+    menu_item,
+    page_tab,
+    progress_bar,
+    radio_button,
+    slider,
+    text,
+    table,
+    table_cell,
+    table_row,
+};
+
+pub const State = struct {
+    enabled: bool = true,
+    sensitive: bool = true,
+    visible: bool = true,
+    showing: bool = true,
+    focusable: bool = false,
+    focused: bool = false,
+    selected: bool = false,
+    checked: bool = false,
+};
+
+/// Items are flat and ordered parent-before-child. A null parent means the main window.
+pub const Item = struct {
+    id: []const u8,
+    parent: ?[]const u8 = null,
+    role: Role,
+    name: []const u8,
+    description: []const u8 = "",
+    bounds: Rect = .{},
+    state: State = .{},
+};
+
+const root_path = "/org/a11y/atspi/accessible/root";
+const window_path = root_path ++ "/window";
+const null_path = "/org/a11y/atspi/null";
+const atspi_event = "org.a11y.atspi.Event.Object";
+
+const introspection_xml =
+    "<node>" ++
+    "<interface name='org.a11y.atspi.Accessible'>" ++
+    "<method name='GetChildAtIndex'><arg type='i' direction='in'/><arg type='(so)' direction='out'/></method>" ++
+    "<method name='GetChildren'><arg type='a(so)' direction='out'/></method>" ++
+    "<method name='GetIndexInParent'><arg type='i' direction='out'/></method>" ++
+    "<method name='GetRole'><arg type='u' direction='out'/></method>" ++
+    "<method name='GetRoleName'><arg type='s' direction='out'/></method>" ++
+    "<method name='GetLocalizedRoleName'><arg type='s' direction='out'/></method>" ++
+    "<method name='GetState'><arg type='au' direction='out'/></method>" ++
+    "<method name='GetAttributes'><arg type='a{ss}' direction='out'/></method>" ++
+    "<method name='GetRelationSet'><arg type='a(ua(so))' direction='out'/></method>" ++
+    "<method name='GetApplication'><arg type='(so)' direction='out'/></method>" ++
+    "<method name='GetInterfaces'><arg type='as' direction='out'/></method>" ++
+    "<property name='version' type='u' access='read'/>" ++
+    "<property name='Name' type='s' access='read'/>" ++
+    "<property name='Description' type='s' access='read'/>" ++
+    "<property name='Parent' type='(so)' access='read'/>" ++
+    "<property name='ChildCount' type='i' access='read'/>" ++
+    "<property name='Locale' type='s' access='read'/>" ++
+    "<property name='AccessibleId' type='s' access='read'/>" ++
+    "<property name='HelpText' type='s' access='read'/>" ++
+    "</interface>" ++
+    "<interface name='org.a11y.atspi.Application'>" ++
+    "<method name='GetLocale'><arg type='u' direction='in'/><arg type='s' direction='out'/></method>" ++
+    "<method name='GetApplicationBusAddress'><arg type='s' direction='out'/></method>" ++
+    "<property name='ToolkitName' type='s' access='read'/>" ++
+    "<property name='ToolkitVersion' type='s' access='read'/>" ++
+    "<property name='Version' type='s' access='read'/>" ++
+    "<property name='AtspiVersion' type='s' access='read'/>" ++
+    "<property name='InterfaceVersion' type='u' access='read'/>" ++
+    "<property name='Id' type='i' access='readwrite'/>" ++
+    "</interface>" ++
+    "<interface name='org.a11y.atspi.Component'>" ++
+    "<method name='Contains'><arg type='i' direction='in'/><arg type='i' direction='in'/><arg type='u' direction='in'/><arg type='b' direction='out'/></method>" ++
+    "<method name='GetAccessibleAtPoint'><arg type='i' direction='in'/><arg type='i' direction='in'/><arg type='u' direction='in'/><arg type='(so)' direction='out'/></method>" ++
+    "<method name='GetExtents'><arg type='u' direction='in'/><arg type='(iiii)' direction='out'/></method>" ++
+    "<method name='GetPosition'><arg type='u' direction='in'/><arg type='i' direction='out'/><arg type='i' direction='out'/></method>" ++
+    "<method name='GetSize'><arg type='i' direction='out'/><arg type='i' direction='out'/></method>" ++
+    "<method name='GetLayer'><arg type='u' direction='out'/></method>" ++
+    "<method name='GetMDIZOrder'><arg type='n' direction='out'/></method>" ++
+    "<method name='GrabFocus'><arg type='b' direction='out'/></method>" ++
+    "<method name='GetAlpha'><arg type='d' direction='out'/></method>" ++
+    "</interface></node>";
+
+pub const Bridge = struct {
+    allocator: std.mem.Allocator,
+    connection: ?*c.GDBusConnection = null,
+    session_connection: ?*c.GDBusConnection = null,
+    context: ?*c.GMainContext = null,
+    loop: ?*c.GMainLoop = null,
+    thread: ?*c.GThread = null,
+    node_info: ?*c.GDBusNodeInfo = null,
+    unique_name: [:0]u8,
+    bus_address: [:0]u8,
+    title: []u8,
+    window_bounds: Rect = .{},
+    items_arena: std.heap.ArenaAllocator,
+    items: []const Item = &.{},
+    paths: []const [:0]u8 = &.{},
+    base_registrations: [4]c.guint = .{ 0, 0, 0, 0 },
+    item_registrations: std.ArrayList(c.guint) = .empty,
+    app_id: i32 = 0,
+    mutex: c.GMutex = std.mem.zeroes(c.GMutex),
+
+    /// Connects to the active AT-SPI bus and registers an application/window root.
+    pub fn init(allocator: std.mem.Allocator, title: []const u8) !*Bridge {
+        const self = try allocator.create(Bridge);
+        errdefer allocator.destroy(self);
+        self.* = .{
+            .allocator = allocator,
+            .unique_name = try allocator.dupeZ(u8, ""),
+            .bus_address = try allocator.dupeZ(u8, ""),
+            .title = try allocator.dupe(u8, title),
+            .items_arena = std.heap.ArenaAllocator.init(allocator),
+        };
+        errdefer self.deinitPartial();
+        c.g_mutex_init(&self.mutex);
+
+        var err: ?*c.GError = null;
+        self.session_connection = c.g_bus_get_sync(c.G_BUS_TYPE_SESSION, null, &err);
+        if (self.session_connection == null) return failGError(&err);
+        const address_reply = c.g_dbus_connection_call_sync(
+            self.session_connection,
+            "org.a11y.Bus",
+            "/org/a11y/bus",
+            "org.a11y.Bus",
+            "GetAddress",
+            null,
+            c.G_VARIANT_TYPE("(s)"),
+            c.G_DBUS_CALL_FLAGS_NONE,
+            5000,
+            null,
+            &err,
+        ) orelse return failGError(&err);
+        defer c.g_variant_unref(address_reply);
+        var address: [*c]const u8 = null;
+        c.g_variant_get(address_reply, "(&s)", &address);
+        self.bus_address = try allocator.dupeZ(u8, std.mem.span(address));
+
+        self.connection = c.g_dbus_connection_new_for_address_sync(
+            address,
+            c.G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | c.G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
+            null,
+            null,
+            &err,
+        );
+        if (self.connection == null) return failGError(&err);
+        self.node_info = c.g_dbus_node_info_new_for_xml(introspection_xml, &err);
+        if (self.node_info == null) return failGError(&err);
+        const unique = c.g_dbus_connection_get_unique_name(self.connection);
+        if (unique == null) return error.AccessibilityUnavailable;
+        self.unique_name = try allocator.dupeZ(u8, std.mem.span(unique));
+        self.context = c.g_main_context_new();
+        if (self.context == null) return error.OutOfMemory;
+        self.loop = c.g_main_loop_new(self.context, 0);
+        if (self.loop == null) return error.OutOfMemory;
+
+        c.g_main_context_push_thread_default(self.context);
+        self.base_registrations = try self.registerBaseObjects();
+        c.g_main_context_pop_thread_default(self.context);
+        self.thread = c.g_thread_new("justui-atspi", runLoop, self);
+        if (self.thread == null) return error.OutOfMemory;
+        try self.embed();
+        return self;
+    }
+
+    pub fn deinit(self: *Bridge) void {
+        c.g_mutex_lock(&self.mutex);
+        self.unregisterItems();
+        if (self.connection) |conn| for (self.base_registrations) |id| {
+            if (id != 0) _ = c.g_dbus_connection_unregister_object(conn, id);
+        };
+        c.g_mutex_unlock(&self.mutex);
+        if (self.loop) |loop| c.g_main_loop_quit(loop);
+        if (self.thread) |thread| _ = c.g_thread_join(thread);
+        self.deinitPartial();
+        self.allocator.destroy(self);
+    }
+
+    /// Replaces the accessible children. IDs are stable ASCII path segments; parent IDs must come first.
+    pub fn setItems(self: *Bridge, items: []const Item) !void {
+        c.g_mutex_lock(&self.mutex);
+        defer c.g_mutex_unlock(&self.mutex);
+
+        var next_arena = std.heap.ArenaAllocator.init(self.allocator);
+        errdefer next_arena.deinit();
+        const next = try cloneItems(next_arena.allocator(), items);
+        const next_paths = try self.allocator.alloc([:0]u8, next.len);
+        errdefer {
+            for (next_paths) |path| self.allocator.free(path);
+            self.allocator.free(next_paths);
+        }
+        for (next, 0..) |item, i| {
+            if (!validId(item.id)) return error.InvalidItemId;
+            if (item.parent) |parent| {
+                var found = false;
+                for (next[0..i]) |previous| if (std.mem.eql(u8, previous.id, parent)) {
+                    found = true;
+                    break;
+                };
+                if (!found) return error.InvalidParent;
+            }
+            for (next[0..i]) |previous| if (std.mem.eql(u8, previous.id, item.id)) return error.DuplicateItemId;
+            next_paths[i] = try std.fmt.allocPrintSentinel(self.allocator, "{s}/item_{s}", .{ window_path, item.id }, 0);
+        }
+
+        self.emitRemovedItems();
+        self.unregisterItems();
+        self.items_arena.deinit();
+        self.items_arena = next_arena;
+        self.items = next;
+        self.paths = next_paths;
+        for (self.paths) |path| {
+            _ = try self.registerInterface(path.ptr, "org.a11y.atspi.Accessible", true);
+            _ = try self.registerInterface(path.ptr, "org.a11y.atspi.Component", true);
+        }
+        self.emitAddedItems();
+    }
+
+    /// Coordinates are the main window's screen-space origin and size.
+    pub fn setWindowBounds(self: *Bridge, bounds: Rect) void {
+        c.g_mutex_lock(&self.mutex);
+        self.window_bounds = bounds;
+        c.g_mutex_unlock(&self.mutex);
+    }
+
+    /// Iterates GLib's default context when the host uses a single-threaded event loop.
+    pub fn pump(self: *Bridge) void {
+        _ = self;
+        while (c.g_main_context_iteration(null, 0) != 0) {}
+    }
+
+    fn deinitPartial(self: *Bridge) void {
+        self.items_arena.deinit();
+        self.item_registrations.deinit(self.allocator);
+        self.allocator.free(self.unique_name);
+        self.allocator.free(self.bus_address);
+        self.allocator.free(self.title);
+        if (self.node_info) |info| c.g_dbus_node_info_unref(info);
+        if (self.connection) |conn| c.g_object_unref(conn);
+        if (self.session_connection) |conn| c.g_object_unref(conn);
+        if (self.loop) |loop| c.g_main_loop_unref(loop);
+        if (self.context) |context| c.g_main_context_unref(context);
+        c.g_mutex_clear(&self.mutex);
+    }
+
+    fn registerBaseObjects(self: *Bridge) ![4]c.guint {
+        return .{
+            try self.registerInterface(root_path, "org.a11y.atspi.Accessible", false),
+            try self.registerInterface(root_path, "org.a11y.atspi.Application", false),
+            try self.registerInterface(window_path, "org.a11y.atspi.Accessible", false),
+            try self.registerInterface(window_path, "org.a11y.atspi.Component", false),
+        };
+    }
+
+    fn registerInterface(self: *Bridge, path: [*:0]const u8, interface_name: [*:0]const u8, track: bool) !c.guint {
+        var err: ?*c.GError = null;
+        const info = c.g_dbus_node_info_lookup_interface(self.node_info, interface_name) orelse return error.InvalidIntrospection;
+        const registration = c.g_dbus_connection_register_object(self.connection, path, info, &vtable, self, null, &err);
+        if (registration == 0) return failGError(&err);
+        if (track) try self.item_registrations.append(self.allocator, registration);
+        return registration;
+    }
+
+    fn unregisterItems(self: *Bridge) void {
+        if (self.connection) |conn| for (self.item_registrations.items) |registration| {
+            _ = c.g_dbus_connection_unregister_object(conn, registration);
+        };
+        self.item_registrations.clearRetainingCapacity();
+        for (self.paths) |path| self.allocator.free(path);
+        if (self.paths.len > 0) self.allocator.free(self.paths);
+        self.paths = &.{};
+    }
+
+    fn embed(self: *Bridge) !void {
+        var err: ?*c.GError = null;
+        const reply = c.g_dbus_connection_call_sync(
+            self.connection,
+            "org.a11y.atspi.Registry",
+            root_path,
+            "org.a11y.atspi.Socket",
+            "Embed",
+            c.g_variant_new("((so))", self.unique_name.ptr, root_path),
+            c.G_VARIANT_TYPE("((so))"),
+            c.G_DBUS_CALL_FLAGS_NONE,
+            5000,
+            null,
+            &err,
+        ) orelse return failGError(&err);
+        c.g_variant_unref(reply);
+    }
+
+    fn emitRemovedItems(self: *Bridge) void {
+        var i = self.items.len;
+        while (i > 0) {
+            i -= 1;
+            self.emitChildEvent(i, "remove");
+        }
+    }
+
+    fn emitAddedItems(self: *Bridge) void {
+        for (self.items, 0..) |_, i| self.emitChildEvent(i, "add");
+    }
+
+    fn emitChildEvent(self: *Bridge, index: usize, operation: [*:0]const u8) void {
+        const item = self.items[index];
+        const parent = if (item.parent) |parent_id| self.pathForId(parent_id) orelse window_path else window_path;
+        const empty = emptyArray("a{sv}") catch return;
+        var err: ?*c.GError = null;
+        const event = c.g_variant_new(
+            "(sii@v@a{sv})",
+            operation,
+            self.siblingIndex(index),
+            @as(c.gint, 0),
+            c.g_variant_new_variant(c.g_variant_new("(so)", self.unique_name.ptr, self.paths[index].ptr)),
+            empty,
+        );
+        _ = c.g_dbus_connection_emit_signal(self.connection, null, parent, atspi_event, "ChildrenChanged", event, &err);
+        clearGError(&err);
+    }
+
+    fn pathForId(self: *const Bridge, id: []const u8) ?[*:0]const u8 {
+        for (self.items, 0..) |item, i| if (std.mem.eql(u8, item.id, id)) return self.paths[i].ptr;
+        return null;
+    }
+
+    fn findIndex(self: *const Bridge, path: [*c]const u8) ?usize {
+        const requested = std.mem.span(path);
+        for (self.paths, 0..) |candidate, i| if (std.mem.eql(u8, requested, candidate)) return i;
+        return null;
+    }
+
+    fn siblingIndex(self: *const Bridge, index: usize) i32 {
+        var count: i32 = 0;
+        for (self.items[0..index]) |item| if (sameParent(item.parent, self.items[index].parent)) {
+            count += 1;
+        };
+        return count;
+    }
+
+    fn childCount(self: *const Bridge, path: [*c]const u8) i32 {
+        if (std.mem.eql(u8, std.mem.span(path), root_path)) return 1;
+        var count: i32 = 0;
+        if (std.mem.eql(u8, std.mem.span(path), window_path)) {
+            for (self.items) |item| if (item.parent == null) {
+                count += 1;
+            };
+        } else if (self.findIndex(path)) |parent_index| {
+            for (self.items) |item| if (item.parent) |parent_id| {
+                if (std.mem.eql(u8, parent_id, self.items[parent_index].id)) count += 1;
+            };
+        }
+        return count;
+    }
+
+    fn childPath(self: *const Bridge, path: [*c]const u8, requested_index: usize) ?[*:0]const u8 {
+        if (std.mem.eql(u8, std.mem.span(path), root_path)) return if (requested_index == 0) window_path else null;
+        var index: usize = 0;
+        if (std.mem.eql(u8, std.mem.span(path), window_path)) {
+            for (self.items, 0..) |item, i| if (item.parent == null) {
+                if (index == requested_index) return self.paths[i].ptr;
+                index += 1;
+            };
+        } else if (self.findIndex(path)) |parent_index| {
+            for (self.items, 0..) |item, i| if (item.parent) |parent_id| {
+                if (std.mem.eql(u8, parent_id, self.items[parent_index].id)) {
+                    if (index == requested_index) return self.paths[i].ptr;
+                    index += 1;
+                }
+            };
+        }
+        return null;
+    }
+
+    fn parentPath(self: *const Bridge, path: [*c]const u8) [*:0]const u8 {
+        if (std.mem.eql(u8, std.mem.span(path), root_path)) return null_path;
+        if (std.mem.eql(u8, std.mem.span(path), window_path)) return root_path;
+        if (self.findIndex(path)) |index| {
+            if (self.items[index].parent) |parent_id| return self.pathForId(parent_id) orelse window_path;
+        }
+        return window_path;
+    }
+
+    fn getIndexInParent(self: *const Bridge, path: [*c]const u8) i32 {
+        if (std.mem.eql(u8, std.mem.span(path), root_path)) return -1;
+        if (std.mem.eql(u8, std.mem.span(path), window_path)) return 0;
+        const index = self.findIndex(path) orelse return -1;
+        return self.siblingIndex(index);
+    }
+
+    fn nameFor(self: *const Bridge, path: [*c]const u8) []const u8 {
+        if (std.mem.eql(u8, std.mem.span(path), root_path) or std.mem.eql(u8, std.mem.span(path), window_path)) return self.title;
+        if (self.findIndex(path)) |i| return self.items[i].name;
+        return "";
+    }
+
+    fn descriptionFor(self: *const Bridge, path: [*c]const u8) []const u8 {
+        if (self.findIndex(path)) |i| return self.items[i].description;
+        return "";
+    }
+
+    fn idFor(self: *const Bridge, path: [*c]const u8) []const u8 {
+        if (std.mem.eql(u8, std.mem.span(path), root_path)) return "application";
+        if (std.mem.eql(u8, std.mem.span(path), window_path)) return "window";
+        if (self.findIndex(path)) |i| return self.items[i].id;
+        return "";
+    }
+
+    fn roleFor(self: *const Bridge, path: [*c]const u8) c.guint {
+        if (std.mem.eql(u8, std.mem.span(path), root_path)) return c.ATK_ROLE_APPLICATION;
+        if (std.mem.eql(u8, std.mem.span(path), window_path)) return c.ATK_ROLE_WINDOW;
+        if (self.findIndex(path)) |i| return roleValue(self.items[i].role);
+        return c.ATK_ROLE_INVALID;
+    }
+
+    fn stateFor(self: *const Bridge, path: [*c]const u8) State {
+        if (self.findIndex(path)) |i| return self.items[i].state;
+        return .{};
+    }
+
+    fn rectFor(self: *const Bridge, path: [*c]const u8, coord: u32) Rect {
+        const is_window = std.mem.eql(u8, std.mem.span(path), window_path);
+        var rect = Rect{};
+        if (is_window) {
+            rect = self.window_bounds;
+        } else if (self.findIndex(path)) |start| {
+            rect.width = self.items[start].bounds.width;
+            rect.height = self.items[start].bounds.height;
+            var current: ?usize = start;
+            while (current) |i| {
+                rect.x += self.items[i].bounds.x;
+                rect.y += self.items[i].bounds.y;
+                if (self.items[i].parent) |parent_id| {
+                    current = null;
+                    for (self.items, 0..) |candidate, parent_index| if (std.mem.eql(u8, candidate.id, parent_id)) {
+                        current = parent_index;
+                        break;
+                    };
+                } else {
+                    rect.x += self.window_bounds.x;
+                    rect.y += self.window_bounds.y;
+                    current = null;
+                }
+            }
+        }
+        if (coord == 1) {
+            rect.x -= self.window_bounds.x;
+            rect.y -= self.window_bounds.y;
+        }
+        return rect;
+    }
+
+    fn methodCall(
+        connection: ?*c.GDBusConnection,
+        sender: [*c]const u8,
+        object_path: [*c]const u8,
+        interface_name: [*c]const u8,
+        method_name: [*c]const u8,
+        parameters: ?*c.GVariant,
+        invocation: ?*c.GDBusMethodInvocation,
+        user_data: ?*anyopaque,
+    ) callconv(.c) void {
+        _ = connection;
+        _ = sender;
+        const self: *Bridge = @ptrCast(@alignCast(user_data.?));
+        c.g_mutex_lock(&self.mutex);
+        defer c.g_mutex_unlock(&self.mutex);
+        const path = object_path;
+        const iface = std.mem.span(interface_name);
+        const method = std.mem.span(method_name);
+        const args = parameters.?;
+        const call = invocation.?;
+        if (std.mem.eql(u8, iface, "org.a11y.atspi.Accessible")) {
+            if (std.mem.eql(u8, method, "GetChildAtIndex")) {
+                const child_index = variantInt32(args, 0);
+                if (child_index < 0) return invalidCall(call, "child index must be non-negative");
+                const child = self.childPath(path, @intCast(child_index)) orelse return invalidCall(call, "child index is out of range");
+                return c.g_dbus_method_invocation_return_value(call, c.g_variant_new("((so))", self.unique_name.ptr, child));
+            }
+            if (std.mem.eql(u8, method, "GetChildren")) return self.returnChildren(path, call);
+            if (std.mem.eql(u8, method, "GetIndexInParent")) return c.g_dbus_method_invocation_return_value(call, c.g_variant_new("(i)", self.getIndexInParent(path)));
+            if (std.mem.eql(u8, method, "GetRole")) return c.g_dbus_method_invocation_return_value(call, c.g_variant_new("(u)", self.roleFor(path)));
+            if (std.mem.eql(u8, method, "GetRoleName") or std.mem.eql(u8, method, "GetLocalizedRoleName")) return returnString(call, std.mem.span(roleName(self.roleFor(path))));
+            if (std.mem.eql(u8, method, "GetState")) return self.returnState(path, call);
+            if (std.mem.eql(u8, method, "GetAttributes")) return c.g_dbus_method_invocation_return_value(call, emptyArray("a{ss}") catch return invalidCall(call, "allocation failed"));
+            if (std.mem.eql(u8, method, "GetRelationSet")) return c.g_dbus_method_invocation_return_value(call, emptyArray("a(ua(so))") catch return invalidCall(call, "allocation failed"));
+            if (std.mem.eql(u8, method, "GetApplication")) return c.g_dbus_method_invocation_return_value(call, c.g_variant_new("((so))", self.unique_name.ptr, root_path));
+            if (std.mem.eql(u8, method, "GetInterfaces")) return returnInterfaces(std.mem.eql(u8, std.mem.span(path), root_path), call);
+            if (std.mem.eql(u8, method, "GetLocale")) return returnString(call, "C");
+        } else if (std.mem.eql(u8, iface, "org.a11y.atspi.Application")) {
+            if (std.mem.eql(u8, method, "GetLocale")) return returnString(call, "C");
+            if (std.mem.eql(u8, method, "GetApplicationBusAddress")) return returnString(call, self.bus_address);
+        } else if (std.mem.eql(u8, iface, "org.a11y.atspi.Component")) {
+            if (std.mem.eql(u8, method, "GetExtents")) {
+                const rect = self.rectFor(path, variantUint32(args, 0));
+                return c.g_dbus_method_invocation_return_value(call, c.g_variant_new("((iiii))", rect.x, rect.y, rect.width, rect.height));
+            }
+            if (std.mem.eql(u8, method, "GetPosition")) {
+                const rect = self.rectFor(path, variantUint32(args, 0));
+                return c.g_dbus_method_invocation_return_value(call, c.g_variant_new("((ii))", rect.x, rect.y));
+            }
+            if (std.mem.eql(u8, method, "GetSize")) {
+                const rect = self.rectFor(path, 0);
+                return c.g_dbus_method_invocation_return_value(call, c.g_variant_new("((ii))", rect.width, rect.height));
+            }
+            if (std.mem.eql(u8, method, "GetLayer")) return c.g_dbus_method_invocation_return_value(call, c.g_variant_new("(u)", if (std.mem.eql(u8, std.mem.span(path), window_path)) @as(u32, c.ATK_LAYER_WINDOW) else c.ATK_LAYER_WIDGET));
+            if (std.mem.eql(u8, method, "GetMDIZOrder")) return c.g_dbus_method_invocation_return_value(call, c.g_variant_new("(n)", @as(i16, 0)));
+            if (std.mem.eql(u8, method, "GetAlpha")) return c.g_dbus_method_invocation_return_value(call, c.g_variant_new("(d)", @as(f64, 1)));
+            if (std.mem.eql(u8, method, "GrabFocus")) return c.g_dbus_method_invocation_return_value(call, c.g_variant_new("(b)", @as(c.gboolean, 0)));
+            if (std.mem.eql(u8, method, "Contains")) return self.returnContains(path, args, call);
+            if (std.mem.eql(u8, method, "GetAccessibleAtPoint")) return self.returnAccessibleAtPoint(path, args, call);
+        }
+        invalidCall(call, "unsupported AT-SPI method");
+    }
+
+    fn returnChildren(self: *Bridge, path: [*c]const u8, invocation: *c.GDBusMethodInvocation) void {
+        const builder = makeBuilder("a(so)") catch return invalidCall(invocation, "allocation failed");
+        defer c.g_variant_builder_unref(builder);
+        if (std.mem.eql(u8, std.mem.span(path), root_path)) {
+            c.g_variant_builder_add_value(builder, c.g_variant_new("(so)", self.unique_name.ptr, window_path));
+        } else if (std.mem.eql(u8, std.mem.span(path), window_path)) {
+            for (self.items, 0..) |item, index| if (item.parent == null) {
+                c.g_variant_builder_add_value(builder, c.g_variant_new("(so)", self.unique_name.ptr, self.paths[index].ptr));
+            };
+        } else if (self.findIndex(path)) |parent_index| {
+            for (self.items, 0..) |item, index| if (item.parent) |parent_id| {
+                if (std.mem.eql(u8, parent_id, self.items[parent_index].id)) c.g_variant_builder_add_value(builder, c.g_variant_new("(so)", self.unique_name.ptr, self.paths[index].ptr));
+            };
+        }
+        c.g_dbus_method_invocation_return_value(invocation, c.g_variant_new("(@a(so))", c.g_variant_builder_end(builder)));
+    }
+
+    fn returnState(self: *Bridge, path: [*c]const u8, invocation: *c.GDBusMethodInvocation) void {
+        const state = self.stateFor(path);
+        const builder = makeBuilder("au") catch return invalidCall(invocation, "allocation failed");
+        defer c.g_variant_builder_unref(builder);
+        inline for (@typeInfo(State).@"struct".fields) |field| {
+            if (@field(state, field.name)) c.g_variant_builder_add_value(builder, c.g_variant_new_uint32(stateValue(field.name)));
+        }
+        c.g_dbus_method_invocation_return_value(invocation, c.g_variant_new("(@au)", c.g_variant_builder_end(builder)));
+    }
+
+    fn returnInterfaces(is_root: bool, invocation: *c.GDBusMethodInvocation) void {
+        const builder = makeBuilder("as") catch return invalidCall(invocation, "allocation failed");
+        defer c.g_variant_builder_unref(builder);
+        c.g_variant_builder_add_value(builder, c.g_variant_new_string("org.a11y.atspi.Accessible"));
+        c.g_variant_builder_add_value(builder, c.g_variant_new_string(if (is_root) "org.a11y.atspi.Application" else "org.a11y.atspi.Component"));
+        c.g_dbus_method_invocation_return_value(invocation, c.g_variant_new("(@as)", c.g_variant_builder_end(builder)));
+    }
+
+    fn returnContains(self: *Bridge, path: [*c]const u8, args: *c.GVariant, invocation: *c.GDBusMethodInvocation) void {
+        const x = variantInt32(args, 0);
+        const y = variantInt32(args, 1);
+        const rect = self.rectFor(path, variantUint32(args, 2));
+        const inside = x >= rect.x and y >= rect.y and x < rect.x + rect.width and y < rect.y + rect.height;
+        c.g_dbus_method_invocation_return_value(invocation, c.g_variant_new("(b)", inside));
+    }
+
+    fn returnAccessibleAtPoint(self: *Bridge, path: [*c]const u8, args: *c.GVariant, invocation: *c.GDBusMethodInvocation) void {
+        const x = variantInt32(args, 0);
+        const y = variantInt32(args, 1);
+        const coord = variantUint32(args, 2);
+        var answer: [*:0]const u8 = null_path;
+        var i = self.items.len;
+        while (i > 0) {
+            i -= 1;
+            if (!isDescendant(self, i, path)) continue;
+            const rect = self.rectFor(self.paths[i].ptr, coord);
+            if (x >= rect.x and y >= rect.y and x < rect.x + rect.width and y < rect.y + rect.height) {
+                answer = self.paths[i].ptr;
+                break;
+            }
+        }
+        if (std.mem.eql(u8, std.mem.span(answer), null_path)) {
+            const rect = self.rectFor(window_path, coord);
+            if (x >= rect.x and y >= rect.y and x < rect.x + rect.width and y < rect.y + rect.height) answer = window_path;
+        }
+        c.g_dbus_method_invocation_return_value(invocation, c.g_variant_new("((so))", self.unique_name.ptr, answer));
+    }
+
+    fn getProperty(
+        connection: ?*c.GDBusConnection,
+        sender: [*c]const u8,
+        object_path: [*c]const u8,
+        interface_name: [*c]const u8,
+        property_name: [*c]const u8,
+        error_out: [*c]?*c.GError,
+        user_data: ?*anyopaque,
+    ) callconv(.c) ?*c.GVariant {
+        _ = connection;
+        _ = sender;
+        const self: *Bridge = @ptrCast(@alignCast(user_data.?));
+        c.g_mutex_lock(&self.mutex);
+        defer c.g_mutex_unlock(&self.mutex);
+        const path = object_path;
+        const iface = std.mem.span(interface_name);
+        const property = std.mem.span(property_name);
+        if (std.mem.eql(u8, iface, "org.a11y.atspi.Accessible")) {
+            if (std.mem.eql(u8, property, "version")) return c.g_variant_new_uint32(1);
+            if (std.mem.eql(u8, property, "Name")) return newString(self.nameFor(path));
+            if (std.mem.eql(u8, property, "Description")) return newString(self.descriptionFor(path));
+            if (std.mem.eql(u8, property, "Parent")) {
+                const parent = self.parentPath(path);
+                return c.g_variant_new("(so)", if (std.mem.eql(u8, std.mem.span(parent), null_path)) @as([*:0]const u8, "") else self.unique_name.ptr, parent);
+            }
+            if (std.mem.eql(u8, property, "ChildCount")) return c.g_variant_new_int32(self.childCount(path));
+            if (std.mem.eql(u8, property, "Locale")) return newString("C");
+            if (std.mem.eql(u8, property, "AccessibleId")) return newString(self.idFor(path));
+            if (std.mem.eql(u8, property, "HelpText")) return newString("");
+        } else if (std.mem.eql(u8, iface, "org.a11y.atspi.Application")) {
+            if (std.mem.eql(u8, property, "ToolkitName")) return newString("justui");
+            if (std.mem.eql(u8, property, "ToolkitVersion") or std.mem.eql(u8, property, "Version")) return newString("0");
+            if (std.mem.eql(u8, property, "AtspiVersion")) return newString("2.1");
+            if (std.mem.eql(u8, property, "InterfaceVersion")) return c.g_variant_new_uint32(1);
+            if (std.mem.eql(u8, property, "Id")) return c.g_variant_new_int32(self.app_id);
+        }
+        setGError(error_out, "unsupported AT-SPI property");
+        return null;
+    }
+
+    fn setProperty(
+        connection: ?*c.GDBusConnection,
+        sender: [*c]const u8,
+        object_path: [*c]const u8,
+        interface_name: [*c]const u8,
+        property_name: [*c]const u8,
+        value: ?*c.GVariant,
+        error_out: [*c]?*c.GError,
+        user_data: ?*anyopaque,
+    ) callconv(.c) c.gboolean {
+        _ = connection;
+        _ = sender;
+        _ = object_path;
+        const self: *Bridge = @ptrCast(@alignCast(user_data.?));
+        if (std.mem.eql(u8, std.mem.span(interface_name), "org.a11y.atspi.Application") and std.mem.eql(u8, std.mem.span(property_name), "Id")) {
+            c.g_mutex_lock(&self.mutex);
+            defer c.g_mutex_unlock(&self.mutex);
+            self.app_id = c.g_variant_get_int32(value);
+            return 1;
+        }
+        setGError(error_out, "property is read-only");
+        return 0;
+    }
+};
+
+var vtable: c.GDBusInterfaceVTable = .{
+    .method_call = Bridge.methodCall,
+    .get_property = Bridge.getProperty,
+    .set_property = Bridge.setProperty,
+    .padding = [_]c.gpointer{null} ** 8,
+};
+
+fn runLoop(data: ?*anyopaque) callconv(.c) ?*anyopaque {
+    const self: *Bridge = @ptrCast(@alignCast(data.?));
+    c.g_main_loop_run(self.loop);
+    return null;
+}
+
+fn cloneItems(allocator: std.mem.Allocator, source: []const Item) ![]const Item {
+    const result = try allocator.alloc(Item, source.len);
+    for (source, 0..) |item, i| {
+        result[i] = item;
+        result[i].id = try allocator.dupe(u8, item.id);
+        result[i].name = try allocator.dupe(u8, item.name);
+        result[i].description = try allocator.dupe(u8, item.description);
+        if (item.parent) |parent| result[i].parent = try allocator.dupe(u8, parent);
+    }
+    return result;
+}
+
+fn validId(id: []const u8) bool {
+    if (id.len == 0 or id.len > 96) return false;
+    for (id) |byte| if (!std.ascii.isAlphanumeric(byte) and byte != '_') return false;
+    return true;
+}
+
+fn sameParent(a: ?[]const u8, b: ?[]const u8) bool {
+    if (a == null or b == null) return a == null and b == null;
+    return std.mem.eql(u8, a.?, b.?);
+}
+
+fn roleValue(role: Role) c.guint {
+    return switch (role) {
+        .alert => c.ATK_ROLE_ALERT,
+        .button => c.ATK_ROLE_PUSH_BUTTON,
+        .check_box => c.ATK_ROLE_CHECK_BOX,
+        .dialog => c.ATK_ROLE_DIALOG,
+        .heading => c.ATK_ROLE_HEADING,
+        .image => c.ATK_ROLE_IMAGE,
+        .label => c.ATK_ROLE_LABEL,
+        .link => c.ATK_ROLE_LINK,
+        .list => c.ATK_ROLE_LIST,
+        .list_item => c.ATK_ROLE_LIST_ITEM,
+        .menu => c.ATK_ROLE_MENU,
+        .menu_item => c.ATK_ROLE_MENU_ITEM,
+        .page_tab => c.ATK_ROLE_PAGE_TAB,
+        .progress_bar => c.ATK_ROLE_PROGRESS_BAR,
+        .radio_button => c.ATK_ROLE_RADIO_BUTTON,
+        .slider => c.ATK_ROLE_SLIDER,
+        .text => c.ATK_ROLE_TEXT,
+        .table => c.ATK_ROLE_TABLE,
+        .table_cell => c.ATK_ROLE_TABLE_CELL,
+        .table_row => c.ATK_ROLE_TABLE_ROW,
+    };
+}
+
+fn roleName(role: c.guint) [*:0]const u8 {
+    return switch (role) {
+        c.ATK_ROLE_APPLICATION => "application",
+        c.ATK_ROLE_WINDOW => "window",
+        c.ATK_ROLE_ALERT => "alert",
+        c.ATK_ROLE_PUSH_BUTTON => "push button",
+        c.ATK_ROLE_CHECK_BOX => "check box",
+        c.ATK_ROLE_DIALOG => "dialog",
+        c.ATK_ROLE_HEADING => "heading",
+        c.ATK_ROLE_IMAGE => "image",
+        c.ATK_ROLE_LABEL => "label",
+        c.ATK_ROLE_LINK => "link",
+        c.ATK_ROLE_LIST => "list",
+        c.ATK_ROLE_LIST_ITEM => "list item",
+        c.ATK_ROLE_MENU => "menu",
+        c.ATK_ROLE_MENU_ITEM => "menu item",
+        c.ATK_ROLE_PAGE_TAB => "page tab",
+        c.ATK_ROLE_PROGRESS_BAR => "progress bar",
+        c.ATK_ROLE_RADIO_BUTTON => "radio button",
+        c.ATK_ROLE_SLIDER => "slider",
+        c.ATK_ROLE_TEXT => "text",
+        c.ATK_ROLE_TABLE => "table",
+        c.ATK_ROLE_TABLE_CELL => "table cell",
+        c.ATK_ROLE_TABLE_ROW => "table row",
+        else => "unknown",
+    };
+}
+
+fn stateValue(name: []const u8) u32 {
+    if (std.mem.eql(u8, name, "enabled")) return c.ATK_STATE_ENABLED;
+    if (std.mem.eql(u8, name, "sensitive")) return c.ATK_STATE_SENSITIVE;
+    if (std.mem.eql(u8, name, "visible")) return c.ATK_STATE_VISIBLE;
+    if (std.mem.eql(u8, name, "showing")) return c.ATK_STATE_SHOWING;
+    if (std.mem.eql(u8, name, "focusable")) return c.ATK_STATE_FOCUSABLE;
+    if (std.mem.eql(u8, name, "focused")) return c.ATK_STATE_FOCUSED;
+    if (std.mem.eql(u8, name, "selected")) return c.ATK_STATE_SELECTED;
+    if (std.mem.eql(u8, name, "checked")) return c.ATK_STATE_CHECKED;
+    return 0;
+}
+
+fn makeBuilder(signature: [*:0]const u8) !*c.GVariantBuilder {
+    const ty = c.g_variant_type_new(signature) orelse return error.OutOfMemory;
+    defer c.g_variant_type_free(ty);
+    return c.g_variant_builder_new(ty) orelse error.OutOfMemory;
+}
+
+fn emptyArray(signature: [*:0]const u8) !*c.GVariant {
+    const builder = try makeBuilder(signature);
+    defer c.g_variant_builder_unref(builder);
+    return c.g_variant_builder_end(builder) orelse error.OutOfMemory;
+}
+
+fn variantInt32(tuple: *c.GVariant, index: usize) i32 {
+    const child = c.g_variant_get_child_value(tuple, index);
+    defer c.g_variant_unref(child);
+    return c.g_variant_get_int32(child);
+}
+
+fn variantUint32(tuple: *c.GVariant, index: usize) u32 {
+    const child = c.g_variant_get_child_value(tuple, index);
+    defer c.g_variant_unref(child);
+    return c.g_variant_get_uint32(child);
+}
+
+fn returnString(invocation: *c.GDBusMethodInvocation, value: []const u8) void {
+    const owned = std.heap.page_allocator.dupeZ(u8, value) catch return invalidCall(invocation, "allocation failed");
+    defer std.heap.page_allocator.free(owned);
+    c.g_dbus_method_invocation_return_value(invocation, c.g_variant_new("(s)", owned.ptr));
+}
+
+fn newString(value: []const u8) *c.GVariant {
+    const owned = std.heap.page_allocator.dupeZ(u8, value) catch unreachable;
+    defer std.heap.page_allocator.free(owned);
+    return c.g_variant_new_string(owned.ptr) orelse unreachable;
+}
+
+fn isDescendant(self: *const Bridge, index: usize, path: [*c]const u8) bool {
+    if (std.mem.eql(u8, std.mem.span(path), window_path)) return true;
+    var current: ?usize = index;
+    while (current) |i| {
+        const parent_id = self.items[i].parent orelse return false;
+        if (std.mem.eql(u8, std.mem.span(path), std.mem.span(self.pathForId(parent_id) orelse return false))) return true;
+        current = null;
+        for (self.items, 0..) |item, parent_index| if (std.mem.eql(u8, item.id, parent_id)) {
+            current = parent_index;
+            break;
+        };
+    }
+    return false;
+}
+
+fn invalidCall(invocation: *c.GDBusMethodInvocation, message: [*:0]const u8) void {
+    c.g_dbus_method_invocation_return_dbus_error(invocation, "org.a11y.atspi.Error.InvalidArgument", message);
+}
+
+fn setGError(error_out: [*c]?*c.GError, message: [*:0]const u8) void {
+    c.g_set_error_literal(error_out, c.g_quark_from_static_string("justui-atspi-error"), 1, message);
+}
+
+fn clearGError(err: *?*c.GError) void {
+    if (err.*) |value| {
+        c.g_error_free(value);
+        err.* = null;
+    }
+}
+
+fn failGError(err: *?*c.GError) error{AccessibilityUnavailable} {
+    if (err.*) |value| std.debug.print("AT-SPI D-Bus error: {s}\n", .{std.mem.span(value.message)});
+    clearGError(err);
+    return error.AccessibilityUnavailable;
+}
+
+test "semantic identifiers are valid D-Bus path components" {
+    try std.testing.expect(validId("main_label_2"));
+    try std.testing.expect(!validId("two words"));
+    try std.testing.expect(!validId(""));
+}
+
+test "AT-SPI roles map to standard ATK roles" {
+    try std.testing.expectEqual(@as(u32, c.ATK_ROLE_PUSH_BUTTON), roleValue(.button));
+    try std.testing.expectEqualStrings("heading", std.mem.span(roleName(roleValue(.heading))));
+}
