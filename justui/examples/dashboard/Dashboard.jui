@@ -1,0 +1,76 @@
+<div class="min-h-screen flex flex-col gap-3 p-4 bg-[#0b1220]">
+  <div class="h-10 flex flex-row items-center justify-between">
+    <div class="flex flex-row items-center gap-3">
+      <div class="w-8 h-8 flex items-center justify-center rounded-[10px] bg-[#173b3c] border border-[#28605a]"><p class="text-[14px] font-bold text-[#71e0bd]">N</p></div>
+      <div class="flex flex-col">
+        <p class="text-[12px] font-bold text-[#edf3fb]">NORTHSTAR</p>
+        <p class="text-[9px] text-[#8290a7]">WORKSPACE OVERVIEW</p>
+      </div>
+    </div>
+    <div class="flex flex-row items-center gap-3">
+      <p class="text-[10px] text-[#9aa8bc]">FRIDAY, JUNE 14</p>
+      <div class="px-3 py-1 rounded-[10px] bg-[#17243a] border border-[#293a55]"><p class="text-[9px] text-[#b8c6d9]">●  ALL SYSTEMS NORMAL</p></div>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-3 gap-3">
+    <div class="h-[84px] flex flex-col justify-between p-3 rounded-[14px] bg-[#152238] border border-[#293a55] shadow-[0_6px_14px_rgba(0,0,0,0.28)]">
+      <p class="text-[10px] font-bold text-[#8f9db2]">MONTHLY REVENUE</p>
+      <p class="text-[23px] font-bold text-[#f0f4fa]">$84,250</p>
+      <p class="text-[10px] text-[#69dcb5]">+12.8% <span class="text-[#8f9db2]">vs last month</span></p>
+    </div>
+    <div class="h-[84px] flex flex-col justify-between p-3 rounded-[14px] bg-[#152238] border border-[#293a55] shadow-[0_6px_14px_rgba(0,0,0,0.28)]">
+      <p class="text-[10px] font-bold text-[#8f9db2]">ACTIVE PROJECTS</p>
+      <p class="text-[23px] font-bold text-[#f0f4fa]">18</p>
+      <p class="text-[10px] text-[#a98afa]">6 delivered <span class="text-[#8f9db2]">this quarter</span></p>
+    </div>
+    <div class="h-[84px] flex flex-col justify-between p-3 rounded-[14px] bg-[#152238] border border-[#293a55] shadow-[0_6px_14px_rgba(0,0,0,0.28)]">
+      <p class="text-[10px] font-bold text-[#8f9db2]">CLIENT SATISFACTION</p>
+      <p class="text-[23px] font-bold text-[#f0f4fa]">96.4%</p>
+      <p class="text-[10px] text-[#e7b66a]">+2.1 pts <span class="text-[#8f9db2]">quarter over quarter</span></p>
+    </div>
+
+    <div class="col-span-2 h-[184px] flex flex-col gap-3 p-3 rounded-[14px] bg-[#152238] border border-[#293a55] shadow-[0_6px_14px_rgba(0,0,0,0.28)]">
+      <div class="flex flex-row items-center justify-between">
+        <div class="flex flex-col">
+          <p class="text-[12px] font-bold text-[#eaf0f8]">Revenue trend</p>
+          <p class="text-[9px] text-[#8492a9]">WEEKLY PERFORMANCE</p>
+        </div>
+        <p class="text-[10px] text-[#8f9db2]">Last 7 days  <span class="text-[#69dcb5]">+8.6%</span></p>
+      </div>
+      <div class="h-[112px] flex flex-row items-end justify-between gap-2">
+        <div class="h-full flex flex-col items-center justify-end gap-2"><div class="w-7 h-[34px] rounded-[5px] bg-[#2c766f]"></div><p class="text-[9px] text-[#8795aa]">M</p></div>
+        <div class="h-full flex flex-col items-center justify-end gap-2"><div class="w-7 h-[52px] rounded-[5px] bg-[#2c766f]"></div><p class="text-[9px] text-[#8795aa]">T</p></div>
+        <div class="h-full flex flex-col items-center justify-end gap-2"><div class="w-7 h-[44px] rounded-[5px] bg-[#2c766f]"></div><p class="text-[9px] text-[#8795aa]">W</p></div>
+        <div class="h-full flex flex-col items-center justify-end gap-2"><div class="w-7 h-[70px] rounded-[5px] bg-[#2c766f]"></div><p class="text-[9px] text-[#8795aa]">T</p></div>
+        <div class="h-full flex flex-col items-center justify-end gap-2"><div class="w-7 h-[58px] rounded-[5px] bg-[#2c766f]"></div><p class="text-[9px] text-[#8795aa]">F</p></div>
+        <div class="h-full flex flex-col items-center justify-end gap-2"><div class="w-7 h-[88px] rounded-[5px] bg-[#55d4ae]"></div><p class="text-[9px] text-[#c6d2e1]">S</p></div>
+        <div class="h-full flex flex-col items-center justify-end gap-2"><div class="w-7 h-[64px] rounded-[5px] bg-[#2c766f]"></div><p class="text-[9px] text-[#8795aa]">S</p></div>
+      </div>
+    </div>
+
+    <div class="h-[184px] flex flex-col gap-3 p-3 rounded-[14px] bg-[#152238] border border-[#293a55] shadow-[0_6px_14px_rgba(0,0,0,0.28)]">
+      <div class="flex flex-row items-center justify-between">
+        <p class="text-[12px] font-bold text-[#eaf0f8]">Project health</p>
+        <p class="text-[9px] text-[#8c9ab0]">18 TOTAL</p>
+      </div>
+      <div class="flex flex-col gap-2">
+        <div class="flex flex-row items-center justify-between"><p class="text-[10px] text-[#b5c1d2]">On track</p><p class="text-[10px] font-bold text-[#69dcb5]">12</p></div>
+        <div class="flex flex-row items-center justify-between"><p class="text-[10px] text-[#b5c1d2]">Needs attention</p><p class="text-[10px] font-bold text-[#e9b667]">4</p></div>
+        <div class="flex flex-row items-center justify-between"><p class="text-[10px] text-[#b5c1d2]">At risk</p><p class="text-[10px] font-bold text-[#ed8291]">2</p></div>
+      </div>
+      <div class="flex flex-row items-center gap-2 p-2 rounded-[9px] bg-[#101b2c]">
+        <div class="w-2 h-2 rounded-[4px] bg-[#69dcb5]"></div>
+        <p class="text-[9px] text-[#9eacc0]">67% of projects are on track</p>
+      </div>
+    </div>
+
+    <div class="col-span-3 h-[72px] flex flex-row items-center justify-between gap-4 px-4 rounded-[14px] bg-[#17263a] border border-[#30425c] shadow-[0_6px_14px_rgba(0,0,0,0.28)]">
+      <div class="flex flex-col gap-1">
+        <p class="text-[12px] font-bold text-[#eaf0f8]">Weekly digest</p>
+        <p class="text-[10px] text-[#9aa8bc]">{review_status}</p>
+      </div>
+      <button id="review" on:click={toggle_review} class="w-[128px] h-9 rounded-[10px] bg-[#55d4ae] hover:bg-[#75e4c2] focus:border-[#eaf0f8] text-[10px] font-bold text-[#102b28]">{review_action}</button>
+    </div>
+  </div>
+</div>
