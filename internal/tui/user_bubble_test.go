@@ -35,8 +35,13 @@ func TestShortMessagesGetSmallBubbles(t *testing.T) {
 		t.Fatalf("short bubble width = %d, want a compact bubble: %q", got, bubble)
 	}
 	idx := strings.Index(line, "hi")
-	if idx < 80 || idx > 105 {
-		t.Fatalf("short bubble column = %d, want right-of-centre with breathing room: %q", idx, line)
+	// Chat bubbles hug the right edge like a sent message; the whole bubble
+	// (rail + padding + text) should end within a small gutter of the edge.
+	if idx < 100 {
+		t.Fatalf("short bubble column = %d, want right-aligned: %q", idx, line)
+	}
+	if width := len([]rune(line)); idx > width-chatBubbleRightGap {
+		t.Fatalf("short bubble column = %d past the right gutter (%d): %q", idx, width-chatBubbleRightGap, line)
 	}
 }
 
@@ -63,6 +68,26 @@ func TestLeftSettingKeepsClassicCardWhenWide(t *testing.T) {
 	line := strings.Split(out, "\n")[0]
 	if !strings.Contains(line, "┃ hello chat") {
 		t.Fatalf("left setting lost the classic card: %q", line)
+	}
+}
+
+func TestRightBubbleSurfaceIsShaded(t *testing.T) {
+	defer setDarkBackground(true)
+	for _, dark := range []bool{true, false} {
+		setDarkBackground(dark)
+		th := newTheme()
+		bubble := rgbaOf(th.userBlockRight.GetBackground())
+		canvas := rgbaOf(th.tokens.Background.Base.Color())
+		// Every channel is equal for these greys, so the red channel is the
+		// distance. The old blend-toward-canvas left ~14 steps of 65535, which
+		// was invisible on real terminals.
+		delta := int(bubble[0]) - int(canvas[0])
+		if delta < 0 {
+			delta = -delta
+		}
+		if delta < 0x1800 {
+			t.Fatalf("dark=%v bubble/canvas distance = %d, want a visibly shaded bubble", dark, delta)
+		}
 	}
 }
 

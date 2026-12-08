@@ -2,6 +2,8 @@ package session
 
 import (
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -205,5 +207,68 @@ func TestList(t *testing.T) {
 	}
 	if got.Cwd != "/work" {
 		t.Errorf("Cwd = %q, want %q", got.Cwd, "/work")
+	}
+}
+
+// TestFilterByCwd verifies that /resume can be scoped to one directory: the
+// sessions store is shared by every project, so listing it unfiltered shows
+// history the user never asked for.
+func TestFilterByCwd(t *testing.T) {
+	withTempDir(t)
+
+	here := filepath.Join(t.TempDir(), "proj")
+	elsewhere := filepath.Join(t.TempDir(), "other")
+	for _, dir := range []string{here, elsewhere} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("MkdirAll: %v", err)
+		}
+	}
+
+	ours, err := Create(here)
+	if err != nil {
+		t.Fatalf("Create(here): %v", err)
+	}
+	_ = ours.AppendMessage(userMsg("work on this repo"))
+	ours.Close()
+
+	theirs, err := Create(elsewhere)
+	if err != nil {
+		t.Fatalf("Create(elsewhere): %v", err)
+	}
+	_ = theirs.AppendMessage(userMsg("work on another repo"))
+	theirs.Close()
+
+	// A session whose header predates cwd recording: it cannot be attributed.
+	unknown, err := Create("")
+	if err != nil {
+		t.Fatalf("Create(empty cwd): %v", err)
+	}
+	unknown.Close()
+
+	infos, err := List()
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(infos) != 3 {
+		t.Fatalf("List returned %d sessions, want 3", len(infos))
+	}
+
+	scoped, err := ListIn(here)
+	if err != nil {
+		t.Fatalf("ListIn: %v", err)
+	}
+	if len(scoped) != 1 || scoped[0].ID != ours.ID() {
+		t.Fatalf("ListIn(here) = %#v, want only session %s", scoped, ours.ID())
+	}
+
+	// The same directory spelled with the other separator style still matches.
+	slashed := strings.ReplaceAll(here, string(filepath.Separator), "/")
+	if got := FilterByCwd(infos, slashed); len(got) != 1 || got[0].ID != ours.ID() {
+		t.Fatalf("FilterByCwd(%q) = %#v, want only session %s", slashed, got, ours.ID())
+	}
+
+	// An unknown cwd must never hide history.
+	if got := FilterByCwd(infos, ""); len(got) != len(infos) {
+		t.Fatalf("FilterByCwd with empty cwd dropped sessions: got %d of %d", len(got), len(infos))
 	}
 }

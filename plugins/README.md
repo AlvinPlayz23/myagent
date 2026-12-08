@@ -1,12 +1,31 @@
 # Example plugins
 
-Two example plugins for `myagent` (`plugins.json`-only system, see `../PLUGINS.md`).
+Example plugins for `myagent` (`plugins.json`-only system, see `../PLUGINS.md`).
 
-| File             | What it is                                                              |
-| ---------------- | ----------------------------------------------------------------------- |
-| `plugins.json`   | Both plugins combined — copy this to install                            |
-| `plan-mode.json` | Just the PLAN-mode profile                                              |
-| `test.json`      | Just the `/test` command (prints `Hellow orld` — misspelling intended) |
+| File                | What it is                                                              |
+| ------------------- | ----------------------------------------------------------------------- |
+| `plugins.json`      | Tool + command + profile combined — copy this to install                 |
+| `plan-mode.json`    | Just the PLAN-mode profile                                              |
+| `test.json`         | Just the `/test` command (prints `Hellow orld` — misspelling intended) |
+| `hooks-example.json`| Minimal pair: `protect-env` + `notify-done`                            |
+| `hooks-all.json`    | Full set: 9 hooks covering all 5 events and every decision type        |
+| `hooks/*.py`        | The scripts those hooks run, plus `selftest.py`                        |
+
+## Hooks example
+
+`hooks-example.json` + `hooks/` is a working pair:
+
+```bash
+mkdir -p ~/.myagent/hooks
+cp plugins/hooks/*.py ~/.myagent/hooks/
+# merge the "hooks" array from plugins/hooks-example.json into ~/.myagent/plugins.json
+myagent plugin validate ~/.myagent/plugins.json
+myagent plugin hook-test protect-env --tool read
+```
+
+`protect-env` denies `read`/`bash` calls that touch a `.env` file (and fails
+closed on a broken payload). `notify-done` prints a one-line run summary on
+`session.end`.
 
 ## The plugins
 

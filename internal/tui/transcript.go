@@ -21,18 +21,32 @@ type blockKind int
 // the header and with each other.
 const toolContentIndent = 5
 
-// toolAnimFrames and toolAnimInterval drive the pending-tool braille spinner.
-// With animations disabled, pending rows keep the static │ marker instead.
-const toolAnimInterval = 80 * time.Millisecond
+// toolAnimFrames and toolAnimInterval drive the pending-tool spinner. 120 ms
+// per quarter-turn reads as a smooth rotation instead of a flicker. With
+// animations disabled the spinner freezes on its first frame.
+const toolAnimInterval = 120 * time.Millisecond
+
+// streamHoldWindow bounds how often a still-streaming assistant block is
+// re-rendered. Streaming already paints the text that arrived when the block
+// last composed; holding it for one animation frame keeps prose visibly live
+// (and line counts stable) while capping glamour runs at ~8/s instead of one
+// per token.
+const streamHoldWindow = toolAnimInterval
 
 // Chat-style user bubbles only appear on wide terminals. Below this width the
 // classic full-width left card is always used, regardless of the setting.
 const (
 	chatBubbleMinWidth = 100
 	chatBubbleMaxWidth = 76
+	// chatBubbleRightGap is the gutter between a right-aligned bubble and the
+	// viewport edge. Chat bubbles hug the right edge like a sent message; a
+	// larger gap parked them near the middle of wide terminals.
+	chatBubbleRightGap = 2
 )
 
-var toolAnimFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+// toolAnimFrames is the running-tool spinner: a half circle that turns. Every
+// tool shares it because the dot already carries state, not tool kind.
+var toolAnimFrames = []string{"◐", "◓", "◑", "◒"}
 
 const (
 	blockUser blockKind = iota
@@ -95,6 +109,15 @@ type block struct {
 	cacheFrame  int // animation frame for pending rows; 0 for static blocks
 	cached      string
 	cacheValid  bool
+
+	// streamHold makes the cached paint deliberately stale for a block that is
+	// still streaming. Re-running glamour over the whole accumulated answer on
+	// every token makes a long reply quadratic, so a delta only marks the block
+	// dirty and the paint is refreshed once it has not changed for
+	// streamHoldWindow (or the answer ends). The transcript's revision is not
+	// bumped meanwhile, so an idle shell composes nothing.
+	streamHold      bool
+	streamHoldUntil time.Time
 }
 
 // transcript is the ordered list of blocks plus render settings.
@@ -137,11 +160,16 @@ type transcript struct {
 	// it to mark dirty once per event batch without touching the per-block
 	// width/expand cache contract below.
 	rev int
+
+	// layout caches where each visible line of each block lands, so mapping a
+	// mouse row to its block is a binary search instead of a full re-render and
+	// strings.Split of the whole transcript. Mouse hover arrives on every motion
+	// event (MouseModeAllMotion), which made hit testing O(transcript).
+	layout       transcriptLayout
 }
 
 // touch records a mutation for the retained shell's dirty tracking.
 func (t *transcript) touch() { t.rev++ }
-
 func newTranscript(th *theme, md *mdRenderer) *transcript {
 	return &transcript{th: th, md: md, streamingIdx: -1, showThinking: true, groupTools: true, animations: true, userAlign: userAlignRight}
 }
@@ -206,37 +234,23 @@ func (t *transcript) advanceAnimations(d time.Duration) bool {
 	return true
 }
 
-// animationGlyph returns the current braille frame, used for mixed-tool groups
-// where no single tool icon can represent the whole run.
+// animationGlyph returns the current running frame, shared by standalone rows
+// and grouped headers. With motion off it freezes on the first frame.
 func (t *transcript) animationGlyph() string {
 	if !t.animations || len(toolAnimFrames) == 0 {
-		return "│"
+		return toolAnimFrames[0]
 	}
 	return toolAnimFrames[t.animFrame%len(toolAnimFrames)]
 }
 
-// animationGlyphFor returns the running glyph for one tool. With motion off it
-// falls back to the static pending marker.
-func (t *transcript) animationGlyphFor(name string) string {
-	if !t.animations {
-		return "│"
-	}
-	frames := toolMotionFrames(name)
-	if len(frames) == 0 {
-		return "│"
-	}
-	// Search sweeps are deliberately slower than the 80 ms tool clock: the
-	// shared frame advances three ticks before the ⌕ glyph changes.
-	ticks := 1
-	if name == "websearch" {
-		ticks = 3
-	}
-	return frames[(t.animFrame/ticks)%len(frames)]
-}
+// animationGlyphFor returns the running glyph for one tool. Every tool spins
+// the same half circle; the name is kept so callers need not special-case.
+func (t *transcript) animationGlyphFor(string) string { return t.animationGlyph() }
 
 // invalidate clears cached renders (e.g. on width change or expand toggle).
 func (t *transcript) invalidate() {
 	t.touch()
+	t.layout.invalidate()
 	for _, b := range t.blocks {
 		b.cacheValid = false
 	}
@@ -245,6 +259,7 @@ func (t *transcript) invalidate() {
 // clear removes displayed blocks without changing the underlying conversation.
 func (t *transcript) clear() {
 	t.touch()
+	t.layout.invalidate()
 	t.blocks = nil
 	t.streamingIdx = -1
 }
@@ -292,6 +307,8 @@ func (t *transcript) beginAssistant() {
 // thinking_end at the reasoning-to-answer transition (the accumulator only
 // sends thinking_end during its finalize pass), so the text delta itself is
 // the signal that thinking finished.
+// This is expensive (glamour over the whole answer), so a still-streaming block
+// is throttled by renderBlock instead of re-rendering per token.
 func (t *transcript) appendAssistantDelta(delta string) {
 	if t.streamingIdx < 0 || t.streamingIdx >= len(t.blocks) || t.blocks[t.streamingIdx].kind != blockAssistant {
 		t.endThinking()
@@ -300,6 +317,8 @@ func (t *transcript) appendAssistantDelta(delta string) {
 	b := t.blocks[t.streamingIdx]
 	b.text += delta
 	b.cacheValid = false
+	b.streamHold = true
+	b.streamHoldUntil = time.Now().Add(streamHoldWindow)
 	t.touch()
 }
 
@@ -367,6 +386,11 @@ func (t *transcript) endAssistant() {
 		}
 		if b.kind == blockAssistant && strings.TrimSpace(b.text) == "" {
 			t.blocks = append(t.blocks[:t.streamingIdx], t.blocks[t.streamingIdx+1:]...)
+		} else if b.kind == blockAssistant {
+			// The answer is complete: drop the stream throttle so the final text
+			// paints in full on this very render.
+			b.streamHold = false
+			b.cacheValid = false
 		}
 	}
 	t.streamingIdx = -1
@@ -522,6 +546,14 @@ func (t *transcript) renderBlock(b *block, width int) string {
 	if b.cacheValid && b.cacheWidth == width && b.cacheExpand == t.expanded && b.cacheFrame == frame {
 		return b.cached
 	}
+	// A still-streaming answer keeps its last paint until the text has settled
+	// for streamHoldWindow. Without this the block re-renders through glamour on
+	// every token, which is linear per token and therefore quadratic per reply.
+	// The block is not re-marked dirty, so an otherwise idle shell stays idle.
+	if b.streamHold && time.Now().Before(b.streamHoldUntil) && b.cached != "" {
+		return b.cached
+	}
+	b.streamHold = false
 	var out string
 	switch b.kind {
 	case blockUser:
@@ -541,10 +573,9 @@ func (t *transcript) renderBlock(b *block, width int) string {
 			cardW := min(maxBubble, max(10, contentWidth+3))
 			body := strings.TrimRight(wrapPlain(b.text, max(1, cardW-3)), "\n")
 			card := t.th.userBlockRight.Width(cardW).Render(body)
-			// Leave breathing room on the right: the bubble sits right of
-			// centre without hugging the terminal edge.
-			gap := max(4, width/6)
-			out = prefixLines(card, strings.Repeat(" ", max(0, width-gap-lipgloss.Width(card))))
+			// Hug the right edge so the bubble reads as a sent message rather
+			// than a block floating in the middle of the transcript.
+			out = prefixLines(card, strings.Repeat(" ", max(0, width-chatBubbleRightGap-lipgloss.Width(card))))
 			break
 		}
 		body := strings.TrimRight(wrapPlain(b.text, max(1, width-3)), "\n")
@@ -596,15 +627,18 @@ func (t *transcript) renderNotice(b *block, width int) string {
 		t.th.muted.Render(indentLines(wrapPlain("(ctrl+o to collapse)", max(1, width-3)), 3))
 }
 
-// renderTool renders a status row, dim completion metadata, and an optional
-// preview or full output under the two-cell icon column.
+// renderTool renders the call row — status marker, capitalised verb and dim
+// target — then completion metadata on its own └ row and any preview or full
+// output under the two-cell marker column.
 func (t *transcript) renderTool(b *block, width int) string {
 	view := toolRendererFor(b.toolName)
 	statusStyle := t.th.toolPending
 	status := "│"
 	switch {
 	case !b.toolDone:
-		statusStyle = t.th.toolPending
+		// Bold lifts the amber half-disc off the dim row so the running call is
+		// the first thing the eye lands on.
+		statusStyle = t.th.toolPending.Bold(true)
 		status = t.animationGlyphFor(b.toolName)
 	case b.toolErr:
 		statusStyle = t.th.toolError
@@ -620,27 +654,20 @@ func (t *transcript) renderTool(b *block, width int) string {
 	name, target := view.header(b)
 	sb.WriteString(t.th.textPrimary.Bold(true).Render(name))
 	if target != "" {
-		// Tools whose glyph is the prompt (bash) return an empty name; avoid
-		// doubling the space between the glyph and the command in that case.
 		if name != "" {
 			sb.WriteByte(' ')
 		}
 		// Wrap long targets to the viewport; continuation lines are indented
 		// under the target like the metadata and output bodies.
 		avail := max(1, width-toolContentIndent-len([]rune(name))-1)
-		if len([]rune(target)) > avail {
-			wrapped := wrapPlain(target, avail)
-			lines := strings.Split(wrapped, "\n")
-			for i := range lines {
-				lines[i] = t.th.muted.Render(lines[i])
-				if i > 0 {
-					lines[i] = strings.Repeat(" ", toolContentIndent+len([]rune(name))+1) + lines[i]
-				}
+		wrapped := strings.Split(wrapPlain(target, avail), "\n")
+		for i := range wrapped {
+			wrapped[i] = t.th.muted.Render(wrapped[i])
+			if i > 0 {
+				wrapped[i] = strings.Repeat(" ", toolContentIndent+len([]rune(name))+1) + wrapped[i]
 			}
-			sb.WriteString(strings.Join(lines, "\n"))
-		} else {
-			sb.WriteString(t.th.muted.Render(target))
 		}
+		sb.WriteString(strings.Join(wrapped, "\n"))
 	}
 	if meta := view.meta(t, b); meta != "" {
 		sb.WriteByte('\n')
@@ -728,7 +755,9 @@ func (t *transcript) toolMetaWith(b *block, extra []string) string {
 		return ""
 	}
 	if b.toolErr {
-		return t.th.toolError.Render("error")
+		// The ✗ marker already carries the failure; the word stays plain so the
+		// row can be wrapped and dimmed as one string.
+		return "error"
 	}
 	parts := append([]string(nil), extra...)
 	if b.toolModel != "" {
@@ -747,7 +776,7 @@ func (t *transcript) toolMetaWith(b *block, extra []string) string {
 	if len(parts) == 0 {
 		return ""
 	}
-	return t.th.muted.Render(strings.Join(parts, " · "))
+	return strings.Join(parts, " · ")
 }
 
 // formatToolDuration renders an elapsed tool run kj-style: whole milliseconds
@@ -1102,13 +1131,35 @@ func (t *transcript) renderDiff(lines []diffLine, width int) string {
 	return sb.String()
 }
 
-// toolHeaderParts splits the one-line summary into a bold tool name and a
-// dim target, echoing pi/kj's forms:
+// toolDisplayName is the capitalised verb on a call row. The dot marker
+// carries the tool state, so the label spells out the action instead of
+// leaning on a per-tool glyph.
+func toolDisplayName(name string) string {
+	switch name {
+	case "read":
+		return "Read"
+	case "write":
+		return "Write"
+	case "edit":
+		return "Edit"
+	case "bash":
+		return "Ran"
+	case "websearch":
+		return "Search"
+	case "subagent":
+		return "Agent"
+	}
+	// Plugin and future tools keep their own name rather than being
+	// title-cased into something the user cannot recognise.
+	return name
+}
+
+// toolHeaderParts splits the summary into a bold tool name and a dim target:
 //
-//	read path[:range]      → ("read", "path[:range]")
-//	edit path              → ("edit", "path")
-//	write path             → ("write", "path")
-//	$ <cmd>                → ("$", "<cmd>")
+//	read path[:range]      → ("Read", "path[:range]")
+//	edit path              → ("Edit", "path")
+//	write path             → ("Write", "path")
+//	bash <cmd>             → ("Ran", "<cmd>")
 //	<name> {json args}     → ("<name>", "{json args}")
 func (t *transcript) toolHeaderParts(b *block) (name, target string) { return toolHeaderParts(b) }
 
@@ -1133,25 +1184,25 @@ func toolHeaderParts(b *block) (name, target string) {
 	}
 	switch name {
 	case "read", "edit", "write":
-		return name, pathArg()
+		return toolDisplayName(name), pathArg()
 	case "bash":
 		cmd := arg("command")
 		if cmd == "" {
 			cmd = arg("cmd")
 		}
-		return "$", firstLine(cmd)
+		return toolDisplayName(name), firstLine(cmd)
 	case "subagent":
 		// The prompt is a full task brief; show only a truncated one-line
 		// preview in the header.
-		return name, truncateDots(strings.Join(strings.Fields(arg("prompt")), " "), 100)
+		return toolDisplayName(name), truncateDots(strings.Join(strings.Fields(arg("prompt")), " "), 100)
 	case "websearch":
-		return name, truncateDots(strings.Join(strings.Fields(arg("query")), " "), 100)
+		return toolDisplayName(name), truncateDots(strings.Join(strings.Fields(arg("query")), " "), 100)
 	default:
 		if len(b.toolArgs) == 0 {
-			return name, ""
+			return toolDisplayName(name), ""
 		}
 		raw, _ := json.Marshal(b.toolArgs)
-		return name, string(raw)
+		return toolDisplayName(name), string(raw)
 	}
 }
 

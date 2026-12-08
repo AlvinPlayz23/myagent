@@ -11,7 +11,6 @@ import (
 
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
-	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/atotto/clipboard"
@@ -49,8 +48,12 @@ type queuedMessage struct {
 var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
 
 const (
-	sessionPickerMaxVisible = 5
+	sessionPickerMaxVisible = 7
 	promptHistoryLimit      = 100
+
+	// sessionWhenWidth is the date column: "15:04" for today, "Jan 02" for
+	// this year and "Jan 06" for older sessions all fit inside it.
+	sessionWhenWidth = 6
 )
 
 type sessionPicker struct {
@@ -58,23 +61,33 @@ type sessionPicker struct {
 	sel       int
 	active    bool
 	currentID string
+	// allDirs records that the list spans every directory instead of just
+	// the current one. It drives the panel copy and the per-row directory.
+	allDirs bool
 }
 
-// open pins the active session at the top of the picker. It remains selectable
-// so Enter can explicitly mean "keep working in this session."
+// open loads the rows and parks the cursor on the session in use. The list
+// keeps its newest-first order: pinning the current session to the top read as
+// two separate lists and buried the real chronology.
 func (p *sessionPicker) open(items []session.Info, currentID string) {
 	p.items = items
 	p.currentID = currentID
+	p.sel = 0
 	if currentID != "" {
 		for i, info := range p.items {
 			if info.ID == currentID {
-				p.items[0], p.items[i] = p.items[i], p.items[0]
+				p.sel = i
 				break
 			}
 		}
 	}
-	p.sel = 0
 	p.active = len(items) > 0
+}
+
+// openScoped is open plus the scope flag that drives the panel copy.
+func (p *sessionPicker) openScoped(items []session.Info, currentID string, allDirs bool) {
+	p.allDirs = allDirs
+	p.open(items, currentID)
 }
 
 func (p *sessionPicker) close() {
@@ -82,6 +95,7 @@ func (p *sessionPicker) close() {
 	p.sel = 0
 	p.active = false
 	p.currentID = ""
+	p.allDirs = false
 }
 
 func (p *sessionPicker) move(delta int) {
@@ -102,12 +116,8 @@ func (p *sessionPicker) height() int {
 	if !p.active {
 		return 0
 	}
-	// Header, the pinned current row, and its divider precede up to five
-	// historical sessions. Without a current row this is the ordinary list.
-	if len(p.items) > 0 && p.currentID != "" && p.items[0].ID == p.currentID {
-		return 3 + min(sessionPickerMaxVisible, len(p.items)-1)
-	}
-	return 1 + min(sessionPickerMaxVisible, len(p.items))
+	// Heading + rule, then one line per session.
+	return 2 + min(sessionPickerMaxVisible, len(p.items))
 }
 
 type welcomeStyle string
@@ -129,13 +139,40 @@ type welcomeChoice struct {
 }
 
 var welcomeChoices = []welcomeChoice{
-	{style: welcomeDefault, label: "Default", description: "block wordmark with a prompt hint"},
+	{style: welcomeDefault, label: "Default", description: "two-tone block wordmark with a prompt hint"},
 	{style: welcomeOrb, label: "Orb", description: "animated dotted orb"},
 	{style: welcomeBanner, label: "Banner", description: "block letters with a shimmer sweep"},
 	{style: welcomeWave, label: "Wave", description: "flowing ripple under the title"},
 	{style: welcomeRain, label: "Rain", description: "full-screen falling rain — very experimental!"},
 	{style: welcomeFill, label: "Fill", description: "block letters filling with liquid"},
 	{style: welcomeMyagent, label: "Myagent", description: "chrome diamond mark with hero layout and menu"},
+}
+
+// composerPlace is where the composer sits on the empty-session screen. It is
+// the second question asked after a startup style is picked.
+type composerPlace string
+
+const (
+	composerPlaceCenter composerPlace = "center"
+	composerPlaceBottom composerPlace = "bottom"
+)
+
+func normalizeComposerPlace(value string) composerPlace {
+	if composerPlace(value) == composerPlaceBottom {
+		return composerPlaceBottom
+	}
+	return composerPlaceCenter
+}
+
+type composerPlaceChoice struct {
+	place       composerPlace
+	label       string
+	description string
+}
+
+var composerPlaceChoices = []composerPlaceChoice{
+	{place: composerPlaceCenter, label: "Centered", description: "composer rides with the startup art"},
+	{place: composerPlaceBottom, label: "Bottom", description: "composer pinned above the status line"},
 }
 
 // promptStyle selects the composer chrome drawn around the textarea.
@@ -269,6 +306,9 @@ const (
 	sectionToolDisplay
 	sectionAnimations
 	sectionUserMessages
+	// sectionComposerPlace is the startup group's second question. It has no
+	// top-level entry; the picker reaches it from a chosen startup style.
+	sectionComposerPlace
 )
 
 // customizeGroup is one top-level entry of the /customize panel. Selecting it
@@ -299,6 +339,7 @@ type customizeRow struct {
 	toolDisplay toolDisplay
 	animations  bool
 	userAlign   userAlign
+	place       composerPlace
 }
 
 // customizeChoices returns the selectable choices belonging to a group.
@@ -346,6 +387,18 @@ func customizeChoices(section customizeSection) []customizeRow {
 		}
 		return rows
 	}
+	if section == sectionComposerPlace {
+		rows := make([]customizeRow, 0, len(composerPlaceChoices))
+		for _, choice := range composerPlaceChoices {
+			rows = append(rows, customizeRow{
+				section:     sectionComposerPlace,
+				label:       choice.label,
+				description: choice.description,
+				place:       choice.place,
+			})
+		}
+		return rows
+	}
 	if section == sectionComposer {
 		rows := make([]customizeRow, 0, len(promptChoices))
 		for _, choice := range promptChoices {
@@ -370,13 +423,18 @@ func customizeChoices(section customizeSection) []customizeRow {
 	return rows
 }
 
-// customizePicker tracks the two-level /customize panel: level 0 lists the
-// option groups; level 1 lists the choices within the opened group.
+// customizePicker tracks the three-level /customize panel: level 0 lists the
+// option groups, level 1 lists the choices within the opened group, and level 2
+// is the startup group's follow-up question about composer placement.
 type customizePicker struct {
 	active bool
-	level  int // 0 = option groups, 1 = a group's choices
-	group  int // index into customizeGroups while level == 1
+	level  int // 0 = option groups, 1 = a group's choices, 2 = composer placement
+	group  int // index into customizeGroups while level >= 1
 	sel    int // cursor within the active level
+	// pendingWelcome holds the startup style chosen at level 1 while level 2
+	// asks where the composer should sit; nothing is saved until both answers
+	// are in.
+	pendingWelcome welcomeStyle
 	// previewing and previewTheme track a live, uncommitted theme applied
 	// while the cursor moves over the theme choices; cancelling restores it.
 	previewing   bool
@@ -389,6 +447,7 @@ func (p *customizePicker) open() {
 	p.level = 0
 	p.group = 0
 	p.sel = 0
+	p.pendingWelcome = ""
 	p.previewing = false
 	p.previewTheme = ""
 }
@@ -415,8 +474,33 @@ func (p *customizePicker) backToGroups() {
 
 func (p *customizePicker) close() { p.active = false }
 
-// choices returns the choices of the group being browsed, or nil at level 0.
+// openComposerPlace stages style and switches to the second question: where the
+// composer sits on the empty-session screen.
+func (p *customizePicker) openComposerPlace(style welcomeStyle, current int) {
+	p.pendingWelcome = style
+	p.level = 2
+	p.sel = min(max(current, 0), len(customizeChoices(sectionComposerPlace))-1)
+}
+
+// backFromComposerPlace returns to the startup style list with the cursor on
+// the style that was about to be saved.
+func (p *customizePicker) backFromComposerPlace() {
+	style := p.pendingWelcome
+	p.pendingWelcome = ""
+	p.level = 1
+	for i, row := range customizeChoices(sectionStartup) {
+		if row.welcome == style {
+			p.sel = i
+			break
+		}
+	}
+}
+
+// choices returns the choices of the level being browsed, or nil at level 0.
 func (p *customizePicker) choices() []customizeRow {
+	if p.level == 2 {
+		return customizeChoices(sectionComposerPlace)
+	}
 	if p.level == 0 || p.group < 0 || p.group >= len(customizeGroups) {
 		return nil
 	}
@@ -540,7 +624,7 @@ type model struct {
 	md     *mdRenderer
 
 	transcript      *transcript
-	viewport        viewport.Model
+	viewport        streamViewport
 	input           textarea.Model
 	picker          commandPicker
 	files           filePicker
@@ -573,6 +657,11 @@ type model struct {
 	// sidebar column when KitSidebar reports no rows.
 	hideUsage bool
 
+	// paintPending records that streamed text changed the transcript since the
+	// last repaint. Deltas only set this; the ticker flushes it once per frame
+	// so a token-per-event stream costs one compose per frame, not per token.
+	paintPending bool
+
 	working         bool // an agent Run is in progress
 	abortRequested  bool // cancellation requested; runner is still unwinding
 	queuedSteering  []types.Message
@@ -590,6 +679,7 @@ type model struct {
 	historyIndex    int // -1 means the composer is not browsing prompt history.
 	welcomeStyle    welcomeStyle
 	welcomeFrame    int
+	composerPlace   composerPlace
 	promptStyle     promptStyle
 
 	modelID string
@@ -625,6 +715,7 @@ type model struct {
 	providerAPIKey     func(string) string
 	configureProvider  func(modelcatalog.Provider, string) error
 	saveWelcomeStyle   func(welcomeStyle) error
+	saveComposerPlace  func(composerPlace) error
 	savePromptStyle    func(promptStyle) error
 	saveTheme          func(string) error
 	themeName          string
@@ -661,6 +752,9 @@ type model struct {
 	basePrompt      string
 	baseEffort      llm.Effort
 	pluginHelpExtra string
+	// hookWarnCount tracks how many runtime hook warnings have been surfaced,
+	// so each one is shown once in the status line.
+	hookWarnCount int
 
 	// usage accumulates across the session for the footer.
 	usage types.Usage
@@ -729,6 +823,7 @@ func newModel(ctx context.Context, r *runner, q *msgQueue, th *theme, md *mdRend
 		clipboardRead:  readNativeClipboard,
 		historyIndex:   -1,
 		welcomeStyle:   welcomeDefault,
+		composerPlace:  composerPlaceCenter,
 		promptStyle:    promptDefault,
 		toolDisplay:    toolDisplayGrouped,
 		animations:     true,
@@ -791,11 +886,17 @@ func clearStatusCmd(status string) tea.Cmd {
 // streaming burst composes at most once.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	previous := m.input.Value()
+	previousSig := m.composerSignature()
 	model, cmd := m.update(msg)
+	// Bump the composer revision whenever anything the composer paints changes,
+	// not just the textarea text: a model switch, effort/profile change, or
+	// restyle must repaint the composer immediately rather than waiting for the
+	// next keystroke. The bump is unconditional because kitComposerRev is only
+	// read by the kit shell (a no-op when it is nil).
+	if m.input.Value() != previous || m.composerSignature() != previousSig {
+		m.kitComposerRev++
+	}
 	if m.kit != nil {
-		if m.input.Value() != previous {
-			m.kitComposerRev++
-		}
 		m.kit.Sync()
 		if extra := m.kit.TakeCmd(); extra != nil {
 			cmd = tea.Batch(cmd, extra)
@@ -983,6 +1084,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.cancel != nil {
 			m.cancel = nil
 		}
+		m.flushHookWarnings()
 		return m, m.runner.waitForEvent()
 
 	case tickMsg:
@@ -998,7 +1100,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.welcomeFrame = (m.welcomeFrame + 1) % welcomeFrameCount
 			refresh = true
 		}
-		if refresh {
+		// Coalesced stream deltas paint here, at most once per frame.
+		if refresh || m.paintPending {
 			m.refreshViewport()
 		}
 		return m, tickCmd()
@@ -1046,7 +1149,7 @@ func (m *model) onResize(w, h int) (tea.Model, tea.Cmd) {
 	m.syncComposerStyle()
 	vpHeight := m.viewportHeight()
 	if !m.ready {
-		m.viewport = viewport.New(viewport.WithWidth(w), viewport.WithHeight(vpHeight))
+		m.viewport.reset(w, vpHeight)
 		m.ready = true
 	} else {
 		m.viewport.SetWidth(w)
@@ -1272,11 +1375,19 @@ func (m *model) onKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "enter", "right":
 			return m.confirmCustomize()
 		case "left":
-			if m.customize.level == 1 {
+			if m.customize.level == 2 {
+				m.customize.backFromComposerPlace()
+			} else if m.customize.level == 1 {
 				m.restoreCustomizePreview()
 				m.customize.backToGroups()
 			}
 		case "esc":
+			if m.customize.level == 2 {
+				m.customize.backFromComposerPlace()
+				m.statusMsg = "Choose a " + customizeGroups[m.customize.group].label + " option."
+				m.updateLayout()
+				return m, nil
+			}
 			if m.customize.level == 1 {
 				m.restoreCustomizePreview()
 				m.customize.backToGroups()
@@ -2127,21 +2238,36 @@ func (m *model) runCommand(text string) (tea.Model, tea.Cmd) {
 			m.statusMsg = "Unable to resume sessions."
 			return m, nil
 		}
+		// /resume defaults to this directory: the sessions store is shared by
+		// every project, and history from an unrelated cwd is almost never
+		// what the user meant. /resume all is the escape hatch.
+		allDirs := strings.EqualFold(strings.TrimSpace(cmd.arg), "all")
 		infos, err := m.listSessions()
 		if err != nil {
 			m.statusMsg = "Could not list sessions: " + err.Error()
 			return m, nil
 		}
+		if !allDirs {
+			infos = session.FilterByCwd(infos, m.cwd)
+		}
 		if len(infos) == 0 {
-			m.statusMsg = "No sessions found."
+			if allDirs || m.cwd == "" {
+				m.statusMsg = "No sessions found."
+			} else {
+				m.statusMsg = "No sessions in " + collapseHome(m.cwd) + " yet. Run /resume all to browse every directory."
+			}
 			return m, nil
 		}
 		currentID := ""
 		if m.currentSessionID != nil {
 			currentID = m.currentSessionID()
 		}
-		m.sessions.open(infos, currentID)
-		m.statusMsg = "Select a session to resume."
+		m.sessions.openScoped(infos, currentID, allDirs)
+		if allDirs {
+			m.statusMsg = "Select a session to resume (all directories)."
+		} else {
+			m.statusMsg = "Select a session to resume."
+		}
 		m.updateLayout()
 	case commandExport:
 		if m.exportSession == nil {
@@ -2273,9 +2399,18 @@ func (m *model) currentCustomizeChoice(group int) int {
 
 // applyCustomizeSelection saves whichever grouped setting the cursor sits on.
 func (m *model) applyCustomizeSelection() (tea.Model, tea.Cmd) {
-	row := m.customize.selected()
-	if m.customize.level != 1 || (m.customize.sel < 0 || m.customize.sel >= len(m.customize.choices())) {
+	if m.customize.sel < 0 || m.customize.sel >= len(m.customize.choices()) {
 		return m, nil // no valid row under the cursor: save nothing
+	}
+	row := m.customize.selected()
+	if m.customize.level == 2 {
+		return m.applyStartupPlacement(row)
+	}
+	if m.customize.level != 1 {
+		return m, nil
+	}
+	if row.section == sectionStartup {
+		return m.beginComposerPlace(row)
 	}
 	if row.section == sectionTheme {
 		return m.applyTheme(row)
@@ -2292,7 +2427,29 @@ func (m *model) applyCustomizeSelection() (tea.Model, tea.Cmd) {
 	if row.section == sectionUserMessages {
 		return m.applyUserAlign(row)
 	}
-	return m.applyWelcomeStyle(row)
+	return m, nil
+}
+
+// beginComposerPlace stages the chosen startup style and asks the follow-up
+// question. Neither answer is persisted until the placement is confirmed, so
+// backing out of the second step leaves the config untouched.
+func (m *model) beginComposerPlace(row customizeRow) (tea.Model, tea.Cmd) {
+	m.customize.openComposerPlace(row.welcome, m.currentComposerPlace())
+	m.statusMsg = "Startup style " + row.label + ": where should the composer sit?"
+	m.updateLayout()
+	return m, nil
+}
+
+// currentComposerPlace indexes the placement the composer currently uses, so
+// the second step opens with its cursor on the active value.
+func (m *model) currentComposerPlace() int {
+	current := normalizeComposerPlace(string(m.composerPlace))
+	for i, choice := range composerPlaceChoices {
+		if choice.place == current {
+			return i
+		}
+	}
+	return 0
 }
 
 // applyUserAlign persists the chat-bubble choice and reflows cached user
@@ -2379,18 +2536,37 @@ func (m *model) setTheme(name string) {
 	m.syncComposerStyle()
 }
 
-func (m *model) applyWelcomeStyle(row customizeRow) (tea.Model, tea.Cmd) {
+// applyStartupPlacement saves both answers from the startup flow: the style
+// staged at level 1 and the composer placement chosen at level 2.
+func (m *model) applyStartupPlacement(row customizeRow) (tea.Model, tea.Cmd) {
+	style := m.customize.pendingWelcome
+	if style == "" {
+		style = m.welcomeStyle
+	}
+	place := normalizeComposerPlace(string(row.place))
 	if m.saveWelcomeStyle != nil {
-		if err := m.saveWelcomeStyle(row.welcome); err != nil {
+		if err := m.saveWelcomeStyle(style); err != nil {
 			m.statusMsg = "Could not save customization: " + err.Error()
 			return m, nil
 		}
 	}
-	m.welcomeStyle = row.welcome
+	if m.saveComposerPlace != nil {
+		if err := m.saveComposerPlace(place); err != nil {
+			m.statusMsg = "Could not save customization: " + err.Error()
+			return m, nil
+		}
+	}
+	m.welcomeStyle = style
 	m.welcomeFrame = 0
+	m.composerPlace = place
 	m.customize.close()
-	m.statusMsg = "Startup style set to " + row.label + "."
+	m.statusMsg = "Startup style set to " + welcomeStyleLabel(style) + ", composer " + strings.ToLower(row.label) + "."
 	m.updateLayout()
+	// The kit shell caches its band geometry; re-reserving it moves the
+	// welcome group without waiting for the next terminal resize.
+	if m.kit != nil && m.ready {
+		m.kit.Resize(m.width, m.height)
+	}
 	return m, nil
 }
 
@@ -2407,6 +2583,17 @@ func (m *model) applyPromptStyle(row customizeRow) (tea.Model, tea.Cmd) {
 	m.statusMsg = "Composer style set to " + row.label + "."
 	m.updateLayout()
 	return m, nil
+}
+
+// welcomeStyleLabel is the display name of a startup style, falling back to the
+// raw id for styles no longer in the choice list.
+func welcomeStyleLabel(style welcomeStyle) string {
+	for _, choice := range welcomeChoices {
+		if choice.style == style {
+			return choice.label
+		}
+	}
+	return string(style)
 }
 
 // syncComposerStyle fits the editable area inside the prompt surface.
@@ -2783,6 +2970,14 @@ func (m *model) onAgentEvent(ev types.AgentEvent) tea.Cmd {
 			ev.Attempt, ev.MaxAttempts,
 		), ev.RetryError)
 	}
+	// Streamed text and reasoning arrive as one event per token. Repainting on
+	// each one costs a full transcript compose, so only the final flush of a
+	// burst counts: deltas defer to the ticker (tickMsg) while every structural
+	// event paints immediately.
+	if ev.Type == types.EventMessageUpdate {
+		m.markViewDirty()
+		return nil
+	}
 	m.refreshViewport()
 	return nil
 }
@@ -2804,6 +2999,10 @@ func (m *model) addUsage(u types.Usage) {
 // output only when the user was already at the bottom (follow-mode), so
 // scrolling up mid-run inspects history instead of being yanked back down.
 // Press End to re-pin to latest.
+//
+// This is the expensive path (transcript compose + viewport content split), so
+// streaming deltas deliberately do not call it: they mark the view dirty with
+// markViewDirty and let the ticker flush once per frame. See paintPending.
 func (m *model) refreshViewport() {
 	if !m.ready {
 		return
@@ -2822,6 +3021,24 @@ func (m *model) refreshViewport() {
 	m.viewport.SetContent(content)
 	if m.selection == nil && atBottom {
 		m.viewport.GotoBottom()
+	}
+	m.paintPending = false
+}
+
+// markViewDirty records that the view needs a repaint. Cheap and idempotent;
+// streaming deltas use it so one frame is composed per tick instead of one per
+// token.
+func (m *model) markViewDirty() {
+	if m.kit == nil && m.ready {
+		m.paintPending = true
+	}
+}
+
+// paintPending flushes a deferred streaming repaint. Without this the final
+// delta of a stream could sit unrendered until the next unrelated event.
+func (m *model) paintPendingView() {
+	if m.paintPending {
+		m.refreshViewport()
 	}
 }
 
@@ -3334,6 +3551,12 @@ func (m *model) View() tea.View {
 		return v
 	}
 	var sb strings.Builder
+	// Flush any repaint deferred by streamed deltas so the newest token is never
+	// a frame behind. This is the only place the frame is composed, so at most
+	// one deferred compose happens per frame.
+	if m.paintPending {
+		m.refreshViewport()
+	}
 	sb.WriteString(m.viewport.View())
 	sb.WriteByte('\n')
 	sb.WriteString(m.statusLine())
@@ -3583,7 +3806,11 @@ func (m *model) renderCustomizeGroups(height int) string {
 // renderCustomizeChoices lists the selectable options of the opened group.
 func (m *model) renderCustomizeChoices(height int) string {
 	group := customizeGroups[m.customize.group]
-	title := fmt.Sprintf("Customize › %s — ↑/↓ select, enter save, ←/esc back", group.label)
+	label := group.label
+	if m.customize.level == 2 {
+		label += " › Composer"
+	}
+	title := fmt.Sprintf("Customize › %s — ↑/↓ select, enter save, ←/esc back", label)
 	lines := []string{m.th.cmdPickerSel.MaxWidth(max(1, m.width)).Render(title)}
 	m.inlineRowItems = append(m.inlineRowItems, -1)
 	choices := m.customize.choices()
@@ -3636,6 +3863,9 @@ func (m *model) rowIsCurrent(row customizeRow) bool {
 	}
 	if row.section == sectionUserMessages {
 		return normalizeUserAlign(string(m.userAlign)) == row.userAlign
+	}
+	if row.section == sectionComposerPlace {
+		return normalizeComposerPlace(string(m.composerPlace)) == row.place
 	}
 	return row.welcome == m.welcomeStyle
 }
@@ -3768,76 +3998,176 @@ func (m *model) renderEffortPicker() string {
 	return strings.Join(lines, "\n")
 }
 
+// sessionPickerScope names the directory set the picker is showing.
+func (m *model) sessionPickerScope() string {
+	if m.sessions.allDirs {
+		return "all directories"
+	}
+	if dir := strings.TrimSpace(m.cwd); dir != "" {
+		return collapseHome(dir)
+	}
+	return "this directory"
+}
+
+// sessionPickerTitleShort is the kit panel header: the panel prints its own
+// key hints, so this one only names the scope.
+func (m *model) sessionPickerTitleShort() string {
+	return fmt.Sprintf("Resume session (%s)", m.sessionPickerScope())
+}
+
+// sessionPickerRowTitle resolves a row's primary text: the user-assigned
+// title, else the first prompt, else an explicit empty marker.
+func (m *model) sessionPickerRowTitle(info session.Info) string {
+	title := info.Title
+	if title == "" {
+		title = info.Preview
+	}
+	if title == "" {
+		title = "(no messages)"
+	}
+	return title
+}
+
+// sessionPickerRowMeta lists the row's right-hand column from highest to
+// lowest priority, as cumulative candidates: the caller picks the widest one
+// that still leaves room for the title. Priority order is what survives on a
+// narrow terminal — the current-session marker first, the directory last.
+func (m *model) sessionPickerRowMeta(info session.Info) []string {
+	var parts []string
+	if info.ID != "" && info.ID == m.sessions.currentID {
+		parts = append(parts, "● current")
+	}
+	if info.MessageCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d msg%s", info.MessageCount, pluralS(info.MessageCount)))
+	}
+	if m.sessions.allDirs && info.Cwd != "" {
+		parts = append(parts, collapseHome(info.Cwd))
+	}
+	out := make([]string, 0, len(parts))
+	for i := range parts {
+		out = append(out, strings.Join(parts[:i+1], " · "))
+	}
+	return out
+}
+
+// sessionWhen formats a session timestamp for the picker's date column. Recent
+// sessions get a clock time, and anything older a date, so the column stays a
+// fixed width and titles line up down the list.
+func sessionWhen(t time.Time) string {
+	now := time.Now()
+	local := t.Local()
+	switch {
+	case local.Year() == now.Year() && local.YearDay() == now.YearDay():
+		return local.Format("15:04")
+	case local.Year() == now.Year():
+		return local.Format("Jan 02")
+	default:
+		return local.Format("Jan 06")
+	}
+}
+
+// sessionRowLine renders one picker row: cursor gutter, date column, title, and
+// a right-aligned muted meta column.
+//
+// The selected and hovered rows are painted with a single style so the
+// highlight covers the whole line; unselected rows mix a muted date/meta with
+// the base title color to keep the titles as the thing that reads first.
+func (m *model) sessionRowLine(info session.Info, selected, hovered bool) string {
+	width := max(1, m.width)
+	gutter, style := "  ", m.th.cmdPickerItem
+	switch {
+	case selected:
+		gutter, style = "› ", m.th.cmdPickerSel
+	case hovered:
+		style = m.th.rowHover
+	}
+	when := sessionWhen(info.Modified)
+	prefix := gutter + fmt.Sprintf("%-*s", sessionWhenWidth, when) + "  "
+
+	// Wear down the meta column rather than the title: an unreadable title
+	// makes the picker useless, a missing message count does not.
+	const minTitleWidth = 16
+	meta := ""
+	for _, candidate := range m.sessionPickerRowMeta(info) {
+		if width-lipgloss.Width(prefix)-lipgloss.Width(candidate)-2 >= minTitleWidth {
+			meta = candidate
+		}
+	}
+
+	avail := width - lipgloss.Width(prefix)
+	if meta != "" {
+		avail -= lipgloss.Width(meta) + 2
+	}
+	title := ansi.Truncate(m.sessionPickerRowTitle(info), max(1, avail), "…")
+	body := prefix + title
+	if meta == "" {
+		if selected || hovered {
+			return style.MaxWidth(width).Render(body)
+		}
+		return gutter + m.th.muted.Render(fmt.Sprintf("%-*s", sessionWhenWidth, when)) + "  " +
+			m.th.cmdPickerItem.Render(title)
+	}
+	if selected || hovered {
+		return style.MaxWidth(width).Render(padBetween(body, meta, width))
+	}
+	line := gutter + m.th.muted.Render(fmt.Sprintf("%-*s", sessionWhenWidth, when)) + "  " +
+		m.th.cmdPickerItem.Render(title)
+	return padBetween(line, m.th.muted.Render(meta), width)
+}
+
+// sessionPickerHeading names the list and its scope, degrading on a narrow
+// panel instead of truncating mid-word.
+func (m *model) sessionPickerHeading(visible int) string {
+	total := len(m.sessions.items)
+	pos := fmt.Sprintf("%d session%s", total, pluralS(total))
+	if visible > 0 && total > visible {
+		pos = fmt.Sprintf("%d/%d", m.sessions.sel+1, total)
+	}
+	for _, candidate := range []string{
+		"Resume · " + m.sessionPickerScope() + " · " + pos,
+		"Resume · " + m.sessionPickerScope(),
+		"Resume",
+	} {
+		if lipgloss.Width(candidate) <= max(1, m.width) {
+			return candidate
+		}
+	}
+	return "Resume"
+}
+
+// sessionPickerHeader paints the heading with the key hints flush right, or
+// without them when the panel is too narrow to hold both.
+func (m *model) sessionPickerHeader(visible int) string {
+	width := max(1, m.width)
+	heading := m.th.cmdPickerSel.Render(m.sessionPickerHeading(visible))
+	for _, hint := range []string{"↑/↓ · enter · esc", "enter · esc"} {
+		if width-lipgloss.Width(heading)-lipgloss.Width(hint) >= 2 {
+			return padBetween(heading, m.th.muted.Render(hint), width)
+		}
+	}
+	return heading
+}
+
+// renderSessionPicker draws one flat, newest-first list. Every session is a
+// row — including the one in use, which is marked in the meta column instead
+// of being split into its own section.
 func (m *model) renderSessionPicker() string {
 	height := m.panelHeight()
 	if height == 0 {
 		return ""
 	}
-	lines := []string{m.th.cmdPickerSel.MaxWidth(max(1, m.width)).Render("Resume session — ↑/↓ select, enter resume, esc cancel")}
+	count := min(len(m.sessions.items), max(0, height-2))
+	lines := []string{m.sessionPickerHeader(count)}
 	m.inlineRowItems = append(m.inlineRowItems, -1)
-	current := len(m.sessions.items) > 0 && m.sessions.currentID != "" && m.sessions.items[0].ID == m.sessions.currentID
-	first, fixedRows := 0, 1
-	if current {
-		info := m.sessions.items[0]
-		marker, style := "  ", m.th.cmdPickerItem
-		if m.sessions.sel == 0 {
-			marker, style = "› ", m.th.cmdPickerSel
-		} else if m.hoverKind == hoverInline && m.hoverIdx == len(lines) {
-			style = m.th.rowHover
-		}
-		id := info.ID
-		if len(id) > 8 {
-			id = id[:8]
-		}
-		title := info.Title
-		if title == "" {
-			title = info.Preview
-		}
-		if title == "" {
-			title = "(no messages)"
-		}
-		line := fmt.Sprintf("%s● CURRENT  %s  %s  %s", marker, info.Modified.Local().Format("Jan 02 15:04"), id, title)
-		lines = append(lines, style.MaxWidth(max(1, m.width)).Render(line))
-		m.inlineRowItems = append(m.inlineRowItems, 0)
-		lines = append(lines, m.th.muted.MaxWidth(max(1, m.width)).Render(strings.Repeat("─", max(1, m.width))))
-		m.inlineRowItems = append(m.inlineRowItems, -1)
-		first, fixedRows = 1, 3
-	}
-	count := min(height-fixedRows, len(m.sessions.items)-first)
+	lines = append(lines, m.th.muted.MaxWidth(max(1, m.width)).Render(strings.Repeat("─", max(1, m.width))))
+	m.inlineRowItems = append(m.inlineRowItems, -1)
 	if count <= 0 {
 		return strings.Join(lines, "\n")
 	}
-	start := m.sessions.sel - count + 1
-	if start < first {
-		start = first
-	}
-	if maxStart := len(m.sessions.items) - count; start > maxStart {
-		start = maxStart
-	}
+	start := max(0, min(m.sessions.sel-count+1, len(m.sessions.items)-count))
 	for i := start; i < start+count; i++ {
-		info := m.sessions.items[i]
-		marker, style := "  ", m.th.cmdPickerItem
-		if i == m.sessions.sel {
-			marker, style = "› ", m.th.cmdPickerSel
-		} else if m.hoverKind == hoverInline && m.hoverIdx == len(lines) {
-			style = m.th.rowHover
-		}
-		id := info.ID
-		if len(id) > 8 {
-			id = id[:8]
-		}
-		title := info.Title
-		if title == "" {
-			title = info.Preview
-		}
-		if title == "" {
-			title = "(no messages)"
-		}
-		line := fmt.Sprintf("%s%s  %s  %s", marker, info.Modified.Local().Format("Jan 02 15:04"), id, title)
-		if len(m.sessions.items)-first > count && i == start+count-1 {
-			line = padBetween(line, fmt.Sprintf("%d/%d", m.sessions.sel+1, len(m.sessions.items)), m.width)
-		}
-		lines = append(lines, style.MaxWidth(max(1, m.width)).Render(line))
+		hovered := m.hoverKind == hoverInline && m.hoverIdx == len(lines)
+		lines = append(lines, m.sessionRowLine(m.sessions.items[i], i == m.sessions.sel, hovered))
 		m.inlineRowItems = append(m.inlineRowItems, i)
 	}
 	return strings.Join(lines, "\n")

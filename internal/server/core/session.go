@@ -340,6 +340,11 @@ func (s *ServerSession) SetModel(provider llm.Provider, model llm.Model) error {
 	} else {
 		s.cfg.Effort = ""
 	}
+	// Keep hook payloads honest: session.start reports model/provider, and a
+	// switch must be visible to the next run.
+	if d, ok := s.cfg.Hooks.(interface{ SetModel(string, string) }); ok {
+		d.SetModel(model.Provider, model.ID)
+	}
 	s.modelID = model.Provider + "/" + model.ID
 	return nil
 }

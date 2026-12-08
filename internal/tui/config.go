@@ -18,6 +18,13 @@ func (m *model) configurePersistedSettings(persisted *config.Config) {
 			return nil
 		})
 	}
+	m.composerPlace = normalizeComposerPlace(persisted.ComposerPlace)
+	m.saveComposerPlace = func(place composerPlace) error {
+		return config.Update(func(cfg *config.Config) error {
+			cfg.ComposerPlace = string(place)
+			return nil
+		})
+	}
 	m.promptStyle = normalizePromptStyle(persisted.PromptStyle)
 	m.themeName = normalizeThemeName(persisted.Theme)
 	m.toolDisplay = normalizeToolDisplay(persisted.ToolDisplay)

@@ -76,16 +76,17 @@ func run(argv []string) error {
 
 	fs := flag.NewFlagSet("myagent", flag.ContinueOnError)
 	var (
-		printPrompt  string
-		doContinue   bool
-		resumePath   string
-		resumeID     string
-		providerFlag string
-		modelFlag    string
-		baseURLFlag  string
-		effortFlag   string
-		profileFlag  string
-		noPlugins    bool
+		printPrompt    string
+		doContinue     bool
+		resumePath     string
+		resumeID       string
+		providerFlag   string
+		modelFlag      string
+		baseURLFlag    string
+		effortFlag     string
+		profileFlag    string
+		noPlugins      bool
+		noProjectHooks bool
 	)
 	fs.StringVar(&printPrompt, "p", "", "run a single prompt non-interactively and print the result")
 	fs.StringVar(&printPrompt, "print", "", "run a single prompt non-interactively and print the result")
@@ -98,6 +99,7 @@ func run(argv []string) error {
 	fs.StringVar(&effortFlag, "effort", "", "reasoning effort: "+llm.EffortList())
 	fs.StringVar(&profileFlag, "profile", "", "plugin profile to activate")
 	fs.BoolVar(&noPlugins, "no-plugins", false, "disable all plugins")
+	fs.BoolVar(&noProjectHooks, "no-project-hooks", false, "ignore hooks declared in ./.myagent/plugins.json")
 	if err := fs.Parse(argv); err != nil {
 		return err
 	}
@@ -249,7 +251,16 @@ func run(argv []string) error {
 	registry.Add(subagentTool)
 	// Plugins: merge ShellTools (per-session cwd + session id), then apply
 	// --profile if pinned. Unknown --profile fails fast (§10.3).
-	bundle := plugin.Load(cwd, noPlugins)
+	bundle := plugin.LoadWithOptions(cwd, plugin.LoadOptions{NoPlugins: noPlugins, NoProjectHooks: noProjectHooks})
+	projectHooks := 0
+	for _, h := range bundle.Hooks {
+		if h.Scope == "project" {
+			projectHooks++
+		}
+	}
+	if projectHooks > 0 {
+		fmt.Fprintf(os.Stderr, "plugin warning: %d project hook(s) from %s will run (use --no-project-hooks to skip)\n", projectHooks, plugin.ProjectPath(cwd))
+	}
 	sessID := ""
 	if sess != nil {
 		sessID = sess.ID()
@@ -257,6 +268,23 @@ func run(argv []string) error {
 	for _, st := range plugin.ShellTools(bundle.Tools, cwd, sessID) {
 		registry.Add(st)
 	}
+	// Hooks: one dispatcher per process, wrapped around the base registry so
+	// every downstream registry (profile allowlists, the /tools deny list,
+	// subagents) keeps the hook chain. Session events are dispatched by
+	// agent.Config.Hooks, which decorates the event sink in the loop.
+	hooks := plugin.NewDispatcher(bundle.Hooks, plugin.HookEnv{
+		Cwd:       cwd,
+		SessionID: sessID,
+		Profile:   profileFlag,
+		Provider:  model.Provider,
+		Model:     model.ID,
+	})
+	if hooks != nil && !interactive {
+		// In the TUI stderr is the alternate screen: runtime hook failures are
+		// surfaced in the status line instead (see flushHookWarnings).
+		hooks.OnWarning(func(msg string) { fmt.Fprintln(os.Stderr, "hook warning: "+msg) })
+	}
+	registry = plugin.WrapHooks(registry, hooks)
 	basePrompt := agent.BuildSystemPrompt(registry, cwd)
 	// Keep the unfiltered base: the interactive TUI applies --profile itself
 	// (so /profile reset can restore the full tool set), while print mode
@@ -287,6 +315,7 @@ func run(argv []string) error {
 		SystemPrompt:       systemPrompt,
 		CompactionSettings: compaction.DefaultSettings,
 		Effort:             effort,
+		Hooks:              hooks,
 	}
 	// Stable per-conversation ID for provider session-affinity headers
 	// (e.g. x-opencode-session on Zen). Sent only to the Zen host.

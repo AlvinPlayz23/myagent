@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -509,6 +510,68 @@ func List() ([]Info, error) {
 	}
 	sort.Slice(infos, func(i, j int) bool { return infos[i].Modified.After(infos[j].Modified) })
 	return infos, nil
+}
+
+// ListIn enumerates the sessions recorded in cwd, newest first. It is the
+// directory-scoped form of List: the sessions directory is shared by every
+// project, so callers that mean "this project's history" must filter.
+func ListIn(cwd string) ([]Info, error) {
+	infos, err := List()
+	if err != nil {
+		return nil, err
+	}
+	return FilterByCwd(infos, cwd), nil
+}
+
+// FilterByCwd keeps the infos whose recorded working directory is cwd. It
+// returns infos unchanged when cwd is unknown (""), so a caller without a
+// working directory never hides history it cannot classify.
+//
+// Comparison goes through normalizeDir: header paths and the live process can
+// disagree on separator style, drive-letter case, symlinks or relative form,
+// and none of those should read as a different project. Sessions with no
+// recorded cwd are dropped, since they cannot be proven to belong here.
+func FilterByCwd(infos []Info, cwd string) []Info {
+	want := normalizeDir(cwd)
+	if want == "" {
+		return infos
+	}
+	out := make([]Info, 0, len(infos))
+	for _, info := range infos {
+		got := normalizeDir(info.Cwd)
+		if got == "" || !sameDir(got, want) {
+			continue
+		}
+		out = append(out, info)
+	}
+	return out
+}
+
+// normalizeDir returns an absolute, cleaned, symlink-resolved form of p, or
+// "" when p is empty. Empty is checked before filepath.Abs, which would
+// otherwise resolve "" to the current working directory.
+func normalizeDir(p string) string {
+	if strings.TrimSpace(p) == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		abs = filepath.Clean(p)
+	}
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	return abs
+}
+
+// sameDir compares two already-normalized directories. Windows and macOS are
+// commonly case-insensitive, so the case variants of one path must compare
+// equal there.
+func sameDir(a, b string) bool {
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // readInfo reads a session file's header and counts message entries without

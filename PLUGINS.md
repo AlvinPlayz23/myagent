@@ -13,6 +13,7 @@ Works the same in the TUI, `myagent -p "..."`, and `myagent serve`.
 | **Tool** | A new tool the model can call, backed by a shell command | `joke` → runs `python scripts/joke.py --topic ...` |
 | **Command** | A new TUI slash command, either `prompt` (ask the model) or `run` (run locally) | `/poem` → asks for a poem, `/log` → runs `git log` |
 | **Profile** | A named mode: tool allowlist + extra instructions + optional `effort`/`model` override | `plan` → read-only planning mode |
+| **Hook** | A shell command that fires on an agent event and can allow / deny / modify it | `protect-env` → blocks reads of `.env` |
 
 Minimal file — this gives you all three:
 
@@ -110,6 +111,7 @@ Any of these disables everything:
 
 - `"enabled": false` at the top of *either* file (kill-switch — the project file can't re-enable a global `false`, and vice versa).
 - `myagent --no-plugins` (TUI, `-p`, and `serve` all accept it).
+- `myagent --no-project-hooks` (TUI, `-p`, and `serve`): project tools, commands and profiles still load, but hooks declared in `./.myagent/plugins.json` are ignored. Use it when opening a checkout you don't trust; `myagent plugin list` marks project hooks with `[project]`.
 
 ## Tools: give the model new abilities
 
@@ -225,6 +227,175 @@ Unknown `--profile` fails fast at startup with `unknown profile "x" (available: 
 
 The active profile is in-memory (+ the `--profile` flag). It isn't written into the session file.
 
+## Hooks: intercept and observe the agent
+
+Tools and commands are *additive*: they add things. Hooks are the opposite — they
+run at lifecycle points and can **block** or **rewrite** what the agent is about
+to do. A hook is a shell command: it receives one JSON object on stdin and may
+print one JSON object on stdout.
+
+```json
+{
+  "hooks": [
+    {
+      "name": "protect-env",
+      "event": "tool.before",
+      "tools": ["read", "bash"],
+      "command": "python ~/.myagent/hooks/protect_env.py",
+      "timeoutMs": 3000,
+      "onError": "deny"
+    },
+    {
+      "name": "notify-done",
+      "event": "session.end",
+      "command": "~/.myagent/hooks/notify.sh"
+    }
+  ]
+}
+```
+
+### Events
+
+| Event | Fires | Can change anything? |
+| ----- | ----- | -------------------- |
+| `tool.before` | before a tool executes, after args are decoded | **Yes** — deny the call or replace its args |
+| `tool.after` | after a tool returns (success or error) | **Yes** — replace the result text, force an error |
+| `session.start` | an agent run begins | No — observe only |
+| `prompt.submit` | a user-role message is about to be sent | No — observe only |
+| `session.end` | an agent run finishes | No — observe only |
+
+### Fields
+
+| Field | Required | Rules |
+| ----- | -------- | ----- |
+| `name` | yes | `^[a-z0-9][a-z0-9-]*$`, max 32 chars, unique per file |
+| `event` | yes | one of the five events above |
+| `command` | yes | Shell string. **Not** a template — the payload arrives on stdin |
+| `tools` | no | `tool.*` events only: exact tool names or `"*"`. Omitted = all tools |
+| `timeoutMs` | no | Default `5000`, clamped to `100`–`30000` |
+| `onError` | no | `"allow"` (default) or `"deny"` — what a timeout, crash or unparsable stdout means |
+| `description` | no | Shown by `myagent plugin list` |
+| `enabled` | no | Default `true` |
+
+### Protocol
+
+stdin is one JSON object, then EOF. It always contains `event`, `hook`, `cwd`,
+`sessionId`, `profile` and `agent` (`"main"` or `"subagent"`), plus:
+
+- `tool.before` / `tool.after`: `tool`, `toolCallId`, `args`, and `rendered`
+  (the shell command a plugin tool will actually run). `tool.after` adds
+  `result` / `error`, `isError` and `durationMs`.
+- `session.start`: `model`, `provider`.
+- `prompt.submit`: `text`, `source`.
+- `session.end`: `stopReason`, `error`, `toolCalls`, `durationMs`.
+
+Subagent runs share the parent's dispatcher, so they additionally carry
+`taskId` (the `sub_...` id) and `parentSessionId`. A `prompt.submit` with
+`agent: "subagent"` is the child's prompt, not a user message.
+
+stdout may be empty (allow) or one JSON object. Only the **last non-empty
+line** is parsed, so a hook may log freely before printing its answer.
+
+| stdout | `tool.before` | `tool.after` |
+| ------ | ------------- | ------------ |
+| *(empty)* or `{}` | allow | keep result |
+| `{"decision":"deny","reason":"..."}` | block; reason goes to the model | — |
+| `{"args":{...}}` | replace the tool arguments | — |
+| `{"argsPatch":{...}}` | shallow-merge into the arguments; `null` deletes a key | — |
+| `{"text":"..."}` | — | replace the result text (or the error text) |
+| `{"isError":true}` | — | treat a success as an error |
+
+Exit codes: `0` = normal. **Non-zero means deny** for `tool.before` (the
+reason is the hook's stderr, or stdout when stderr is empty). On every other
+event a non-zero exit is a hook failure: it is reported as a warning with the
+exit code and stderr, and the event proceeds (fail-open). Use
+`"onError": "deny"` on a `tool.before` hook to block when the hook itself
+cannot run.
+
+Environment given to each hook: `MYAGENT_SESSION_ID`, `MYAGENT_CWD`,
+`MYAGENT_PROFILE`, `MYAGENT_HOOK_EVENT`, `MYAGENT_HOOK_NAME`, and
+`MYAGENT_HOOK_DEPTH`. The last one is a recursion guard: a `myagent` started
+from inside a hook sees it and skips its own hooks.
+
+### Ordering and safety
+
+- Hooks run in file order (global first, then project) and the chain **stops at
+  the first deny**; later hooks do not run and a `tool.before` deny prevents the
+  tool from executing.
+- Rewrites are **cumulative**. Each `tool.before` hook receives
+  `payload["args"]` after all earlier hooks' rewrites, and each `tool.after`
+  hook receives the `result.content` / `isError` produced by the earlier hooks.
+  The `Outcome` returned to the caller holds the final values.
+- `{"args":{...}}` replaces the whole args object. To change one field without
+  copying the rest, use `{"argsPatch":{...}}`: it shallow-merges into the
+  current args, and a `null` value deletes that key. If a response contains
+  both, `args` is applied first, then `argsPatch`.
+- A `tool.after` text rewrite replaces the result content with a single text
+  block and preserves the result's `details` / `terminate`. An `isError`
+  rewrite is visible to later hooks and decides whether the call ends as an
+  error.
+- A rewritten `args` object is validated against the tool's `parameters`
+  (required names and primitive property types); a clearly malformed rewrite
+  fails the tool call with the hook's name instead of reaching the tool.
+- `session.*` and `prompt.submit` payloads are observe-only: chaining state is
+  never injected into them.
+- One chain is capped at 10 seconds total, even if several hooks each have a
+  large `timeoutMs`: remaining hooks are skipped with a warning. A single hook
+  slower than 250 ms is reported as a slow invocation.
+- Repeated identical warnings are collapsed (and the retained list is bounded),
+so one broken hook cannot crowd out every other message.
+- Tool hooks wrap *outside* a profile's `bashDeny`, so a hook that rewrites
+`command` can never smuggle a denied command past the deny list.
+- Hook failures never abort a run. Use `"onError": "deny"` on security hooks if
+a broken hook should block instead of allow.
+- `--no-plugins` and `"enabled": false` disable hooks too, and no hook process is
+spawned at all. `--no-project-hooks` disables only project-local hooks.
+
+### Debugging
+
+```bash
+myagent plugin list                        # hooks, event, tool filter, [global]/[project]
+myagent plugin validate                    # one warning per bad hook
+myagent plugin hook-test protect-env --tool read
+myagent plugin hook-test tool.before --tool bash --args '{"command":"rm -rf /"}'
+myagent plugin hook-test tool.after --result-file result.txt --repeat 5 --json
+```
+
+`hook-test` builds a sample payload, runs the matching hook(s) and prints the
+parsed decision — no agent run needed. `--args` replaces the `args` object,
+`--payload FILE` replays a captured payload, `--result-file` supplies the
+`tool.after` result text, `--repeat N` reports total duration over N runs, and
+`--json` prints a machine-readable result. If a hook is slow or broken at
+runtime you get a `hook warning: ...` line (stderr in print/serve mode, the
+status line in the TUI).
+
+Set `MYAGENT_HOOK_AUDIT=/path/audit.jsonl` to append one JSONL record per hook
+invocation (`event`, `hook`, `tool`, `durationMs`, `exitCode`, `decision`,
+`error`). It is off by default and never logs arguments, which may contain file
+contents or API keys.
+
+Ready-to-copy examples live in `plugins/hooks/`: deny rules, an args rewrite, a
+result rewrite, a JSONL event logger, a formatter hook, and a self-test. See
+`plugins/hooks/README.md`; `plugins/hooks-all.json` wires all nine of them into
+a single `hooks` array.
+
+### Limits (v1)
+
+Hooks are synchronous (no fire-and-forget), one process per invocation, and
+declared globally or per project — not per profile. `tool.before` cannot ask for
+interactive confirmation yet; it can only allow or deny. Subagent runs dispatch
+session events too: their payloads carry `agent: "subagent"`, `taskId` and
+`parentSessionId`, so a logger can tell a child prompt from a user prompt.
+
+**Cost.** Each invocation is a shell spawn. Measured on Windows: ~31 ms with
+`cmd.exe`, ~83 ms with Git Bash (the default when Git Bash is installed); Unix
+shells were not measured. That is *per matching tool call*, so:
+
+- prefer a `tools` filter over a hook that matches every tool;
+- `session.*` hooks cost nothing per tool call;
+- set `MYAGENT_SHELL` to `cmd.exe` if you run hook-heavy `tool.before` chains on
+  Windows and your hooks are plain batch commands.
+
 ## Checking what's loaded
 
 ```bash
@@ -247,16 +418,18 @@ If your entry doesn't show up, check this first — it's almost always one of th
 - `command` / `prompt` / `run` is empty, or both `prompt` and `run` are set (or neither).
 - Template references something undeclared: tools allow declared params + `{{.cwd}}` + `{{.sessionId}}`; commands allow `{{$args}}` + `{{.cwd}}`.
 - Profile `effort` typo (must be exactly `minimal`, `low`, `medium`, `high`, `xhigh`, `max`), bad regex in `bashDeny`, or `instructions` over 4000 chars.
-- `timeoutMs` outside `1000`–`120000` is clamped, not rejected.
+- Hook `event` isn't one of `tool.before`, `tool.after`, `session.start`, `prompt.submit`, `session.end`; `onError` isn't `allow`/`deny`; `tools` is set on a session event; `command` is empty.
+- `timeoutMs` outside `1000`–`120000` (tools/commands) or `100`–`30000` (hooks) is clamped, not rejected.
 
 ## Security: plugins run as you
 
 Same privilege as the `bash` tool — full trust, no sandbox in v1:
 
 - Only local files are read; nothing is downloaded.
-- **Review `plugins.json` before installing**, especially project-local files someone else put in a repo.
-- Every execution is logged (name, rendered command, duration, exit code).
-- The startup summary tells you what got loaded — if a profile appeared you didn't expect, investigate before continuing.
+- **Review `plugins.json` before installing**, especially project-local files someone else put in a repo. Project hooks run automatically on the first matching tool call; open an untrusted checkout with `--no-project-hooks` (or `--no-plugins`) and `plugin list` marks them `[project]`.
+- Set `MYAGENT_HOOK_AUDIT=path` to log every hook invocation (name, event, tool, duration, exit code, decision). Arguments are deliberately not logged.
+- Hooks run as you, with your environment, and see the full payload (which can include file contents and API keys in tool args). Treat a hook like any other script you run.
+- The startup summary tells you what got loaded — if a profile or hook appeared you didn't expect, investigate before continuing.
 
 ## Full working file
 
@@ -310,6 +483,10 @@ Run `myagent plugin validate` — it tells you exactly which entry and why. Warn
 
 **Why does the model say "Tool not found"?**
 A profile is active and that tool isn't in its `tools` allowlist, or a `bashDeny` pattern blocked the rendered command. Reset with `/profile reset` and retry.
+
+**Why did my tool call get denied?**
+A hook denied it. The tool error names the hook, and `myagent plugin list` shows
+what is loaded. Test the hook directly with `myagent plugin hook-test <name>`.
 
 **Project vs global — which wins?**
 Project. Same `name` in `./.myagent/plugins.json` replaces the global one (with a warning). Use this to override a global tool per-repo.

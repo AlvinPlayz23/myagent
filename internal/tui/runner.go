@@ -9,6 +9,7 @@ import (
 
 	"github.com/AlvinPlayz23/myagent/internal/agent"
 	"github.com/AlvinPlayz23/myagent/internal/llm"
+	"github.com/AlvinPlayz23/myagent/internal/plugin"
 	"github.com/AlvinPlayz23/myagent/internal/tools"
 	"github.com/AlvinPlayz23/myagent/internal/types"
 )
@@ -172,6 +173,9 @@ func (r *runner) setModel(provider llm.Provider, model llm.Model) {
 		}
 		c.Provider = provider
 		c.Model = model
+		if d, ok := c.Hooks.(interface{ SetModel(string, string) }); ok {
+			d.SetModel(model.Provider, model.ID)
+		}
 	})
 }
 
@@ -180,7 +184,21 @@ func (r *runner) setEffort(effort llm.Effort) {
 }
 
 func (r *runner) setSessionID(id string) {
-	r.update(func(c *agent.Config) { c.Model.SessionID = id })
+	r.update(func(c *agent.Config) {
+		c.Model.SessionID = id
+		if d, ok := c.Hooks.(*plugin.Dispatcher); ok {
+			d.SetSessionID(id)
+		}
+	})
+}
+
+// hooks returns the plugin hook dispatcher for this run, or nil when the hook
+// layer is off.
+func (r *runner) hooks() *plugin.Dispatcher {
+	if d, ok := r.config().Hooks.(*plugin.Dispatcher); ok {
+		return d
+	}
+	return nil
 }
 
 // setTools swaps the tool registry and system prompt (profile switching).

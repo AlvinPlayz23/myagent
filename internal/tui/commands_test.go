@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -314,6 +315,10 @@ func TestCustomizeCommandSelectsAndSavesOrb(t *testing.T) {
 	}
 	m.customize.move(1) // -> Orb
 	m.applyCustomizeSelection()
+	if m.customize.level != 2 {
+		t.Fatal("picking a startup style did not ask about composer placement")
+	}
+	m.applyCustomizeSelection() // confirm the placement, saving both answers
 
 	if m.customize.active || m.welcomeStyle != welcomeOrb || saved != welcomeOrb {
 		t.Fatalf("orb selection = active %v style %q saved %q", m.customize.active, m.welcomeStyle, saved)
@@ -635,5 +640,62 @@ func TestResumeCommandSelectsAndLoadsSession(t *testing.T) {
 	}
 	if len(m.transcript.blocks) != 1 || m.transcript.blocks[0].text != "resumed prompt" {
 		t.Fatalf("transcript was not replaced with resumed history: %#v", m.transcript.blocks)
+	}
+}
+
+// TestResumeCommandScopesToCwd checks that /resume lists this directory's
+// sessions only, and that /resume all still reaches the rest of the store.
+func TestResumeCommandScopesToCwd(t *testing.T) {
+	q := newMsgQueue()
+	r := newRunner(agent.Config{}, q, nil)
+	here := filepath.Join(t.TempDir(), "proj")
+	m := newModel(context.Background(), r, q, newTheme(), newMDRenderer(), "model", here)
+	m.listSessions = func() ([]session.Info, error) {
+		return []session.Info{
+			{ID: "session-here", Cwd: here, Modified: time.Now(), Preview: "this project"},
+			{ID: "session-elsewhere", Cwd: filepath.Join(t.TempDir(), "other"), Modified: time.Now(), Preview: "another project"},
+		}, nil
+	}
+	m.resumeSession = func(string) ([]types.Message, error) { return nil, nil }
+
+	m.runCommand("/resume")
+	if !m.sessions.active || len(m.sessions.items) != 1 {
+		t.Fatalf("session picker = active %v, items %d, want 1 item", m.sessions.active, len(m.sessions.items))
+	}
+	if m.sessions.items[0].ID != "session-here" {
+		t.Fatalf("scoped picker offered %q, want session-here", m.sessions.items[0].ID)
+	}
+	if m.sessions.allDirs {
+		t.Fatal("/resume reported the all-directories scope")
+	}
+
+	m.sessions.close()
+	m.runCommand("/resume all")
+	if !m.sessions.active || len(m.sessions.items) != 2 {
+		t.Fatalf("after /resume all: active %v, items %d, want 2 items", m.sessions.active, len(m.sessions.items))
+	}
+	if !m.sessions.allDirs {
+		t.Fatal("/resume all did not report the all-directories scope")
+	}
+}
+
+// TestResumeCommandReportsEmptyDirectory keeps a scoped miss from looking like
+// an empty store: the status names the directory and the escape hatch.
+func TestResumeCommandReportsEmptyDirectory(t *testing.T) {
+	q := newMsgQueue()
+	r := newRunner(agent.Config{}, q, nil)
+	here := filepath.Join(t.TempDir(), "proj")
+	m := newModel(context.Background(), r, q, newTheme(), newMDRenderer(), "model", here)
+	m.listSessions = func() ([]session.Info, error) {
+		return []session.Info{{ID: "session-elsewhere", Cwd: t.TempDir(), Modified: time.Now()}}, nil
+	}
+	m.resumeSession = func(string) ([]types.Message, error) { return nil, nil }
+
+	m.runCommand("/resume")
+	if m.sessions.active {
+		t.Fatal("picker opened with no sessions for this directory")
+	}
+	if !strings.Contains(m.statusMsg, "/resume all") {
+		t.Fatalf("status = %q, want a pointer to /resume all", m.statusMsg)
 	}
 }

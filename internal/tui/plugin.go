@@ -174,6 +174,9 @@ func (m *model) applyProfile(name string) error {
 		m.runner.setTools(base, agent.BuildSystemPrompt(base, m.cwd, m.disabledTools...))
 		m.runner.setEffort(m.baseEffort)
 		m.activeProfile = ""
+		if d := m.runner.hooks(); d != nil {
+			d.SetProfile("")
+		}
 		m.statusMsg = "Profile reset."
 		m.refreshViewport()
 		return nil
@@ -197,6 +200,9 @@ func (m *model) applyProfile(name string) error {
 		}
 	}
 	m.activeProfile = name
+	if d := m.runner.hooks(); d != nil {
+		d.SetProfile(name)
+	}
 	m.statusMsg = "Profile: " + name
 	m.refreshViewport()
 	return nil
@@ -255,6 +261,22 @@ func (m *model) runPluginRun(def *plugin.CommandDef, rawArg string) tea.Cmd {
 		}
 		return pluginRunResultMsg{text: text}
 	}
+}
+
+// flushHookWarnings surfaces runtime hook failures (timeouts, crashes, bad
+// stdout) that the dispatcher recorded during the run. In the TUI stderr is
+// the alternate screen, so the status line is the only safe place for them.
+func (m *model) flushHookWarnings() {
+	d := m.runner.hooks()
+	if d == nil {
+		return
+	}
+	warnings := d.Warnings()
+	if len(warnings) <= m.hookWarnCount {
+		return
+	}
+	m.hookWarnCount = len(warnings)
+	m.statusMsg = "hook warning: " + warnings[len(warnings)-1]
 }
 
 // activeDeny returns the compiled deny check for the active profile, if any.

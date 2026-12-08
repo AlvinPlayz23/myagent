@@ -85,10 +85,10 @@ func TestToolGroupHeaderAndSubrows(t *testing.T) {
 
 	out := ansi.Strip(tr.render(80))
 	for _, want := range []string{
-		"→ read ×3 · $ bash ×2 · ⌕ websearch",
-		"├ → read 3 files",
-		"├ $ ran bash ×2",
-		"└ ⌕ websearch go release",
+		"● Read ×3 · ● Ran ×2 · ● Search",
+		"├ Read 3 files",
+		"├ Ran ×2",
+		"└ Search go release",
 		"ctrl+o to expand",
 	} {
 		if !strings.Contains(out, want) {
@@ -108,7 +108,7 @@ func TestToolGroupShowsDuration(t *testing.T) {
 		tr.blocks[len(tr.blocks)-1].toolDur = 750 * time.Millisecond
 	}
 	out := ansi.Strip(tr.render(80))
-	if !strings.Contains(out, "→ read ×2 · 1.5s") {
+	if !strings.Contains(out, "● Read ×2 · 1.5s") {
 		t.Fatalf("group duration missing: %q", out)
 	}
 }
@@ -125,11 +125,11 @@ func TestPendingJoinsGroupButFailedStaysSeparate(t *testing.T) {
 
 	out := ansi.Strip(tr.render(80))
 	for _, want := range []string{
-		"   │ → read ×2 · $ bash",
-		"   └ $ ran bash go test ./...",
-		"   ✗ $ false",
+		"   " + toolAnimFrames[0] + " ● Read ×2 · ● Ran",
+		"   └ Ran go test ./...",
+		"   ✗ Ran false",
 		"boom",
-		"   → read ×2",
+		"   ● Read ×2",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
@@ -143,20 +143,20 @@ func TestGroupHeaderSpinsWhilePendingThenSettles(t *testing.T) {
 	tr.startTool("running", "bash", map[string]any{"command": "go test ./..."})
 
 	first := ansi.Strip(tr.render(80))
-	if !strings.Contains(first, "   "+toolAnimFrames[0]+" → read · $ bash") {
+	if !strings.Contains(first, "   "+toolAnimFrames[0]+" ● Read · ● Ran") {
 		t.Fatalf("running group header missing spinner: %q", first)
 	}
-	if !strings.Contains(first, "└ "+toolMotionFrames("bash")[0]+" ran bash go test ./...") {
+	if !strings.Contains(first, "└ "+toolAnimFrames[0]+" Ran go test ./...") {
 		t.Fatalf("pending subrow missing spinner: %q", first)
 	}
 	tr.advanceAnimations(toolAnimInterval)
 	second := ansi.Strip(tr.render(80))
-	if !strings.Contains(second, "   "+toolAnimFrames[1]+" → read · $ bash") {
+	if !strings.Contains(second, "   "+toolAnimFrames[1]+" ● Read · ● Ran") {
 		t.Fatalf("group spinner did not advance: %q", second)
 	}
 	tr.endTool("running", types.TextResult("ok", nil), false)
 	done := ansi.Strip(tr.render(80))
-	if !strings.Contains(done, "   → read · $ bash") {
+	if !strings.Contains(done, "   ● Read · ● Ran") {
 		t.Fatalf("completed group header did not settle: %q", done)
 	}
 	if strings.Contains(done, toolAnimFrames[0]) {
@@ -171,10 +171,10 @@ func TestSeparateModeDisablesGroupsAndReadFolding(t *testing.T) {
 	}
 	tr.setGroupTools(false)
 	out := ansi.Strip(tr.render(80))
-	if strings.Contains(out, "└ → read 2 files") || strings.Contains(out, "read ×2") {
+	if strings.Contains(out, "└ Read 2 files") || strings.Contains(out, "Read ×2") {
 		t.Fatalf("separate mode still grouped: %q", out)
 	}
-	if !strings.Contains(out, "   → read a.go") || !strings.Contains(out, "   → read b.go") {
+	if !strings.Contains(out, "   ● Read a.go") || !strings.Contains(out, "   ● Read b.go") {
 		t.Fatalf("separate mode lost individual calls: %q", out)
 	}
 	if tr.groupAt(0) != nil {
@@ -208,7 +208,7 @@ func TestKitBlocksMirrorGroupedRender(t *testing.T) {
 	if !ok || kind.KitKind() != "tool" {
 		t.Fatalf("group run missing tool kind: %T", runs[0])
 	}
-	if plain := ansi.Strip(runs[0].Render(80)); !strings.Contains(plain, "└ → read 2 files") {
+	if plain := ansi.Strip(runs[0].Render(80)); !strings.Contains(plain, "└ Read 2 files") {
 		t.Fatalf("group run render = %q", plain)
 	}
 

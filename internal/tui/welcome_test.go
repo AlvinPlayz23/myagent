@@ -243,7 +243,7 @@ func TestKitHomeWordmarkFitsPromptRegion(t *testing.T) {
 			t.Fatal("home region should not carry the old tagline")
 		}
 	}
-	if view := ansi.Strip(m.KitWelcome(75, 8)); !strings.Contains(view, homeWordmarkArt[0]) {
+	if view := ansi.Strip(m.KitWelcome(75, 8)); !strings.Contains(view, ansi.Strip(m.homeMarkRows()[0])) {
 		t.Fatalf("wide home should show the block wordmark:\n%s", view)
 	}
 	m.disabledTools = []string{"bash"}
@@ -254,23 +254,34 @@ func TestKitHomeWordmarkFitsPromptRegion(t *testing.T) {
 
 func TestHomeWordmarkUsesBlockFace(t *testing.T) {
 	m := newModel(nil, nil, nil, newTheme(), newMDRenderer(), "model", "")
-	rows := m.blockWordmark()
-	if len(rows) != 6 {
-		t.Fatalf("wordmark height = %d, want 6", len(rows))
+	rows := m.homeMarkRows()
+	if len(rows) != len(homeLogoLeft) {
+		t.Fatalf("wordmark height = %d, want %d", len(rows), len(homeLogoLeft))
 	}
 	text := ansi.Strip(strings.Join(rows, "\n"))
 	if !strings.Contains(text, "█") {
 		t.Fatal("wordmark should use block glyphs")
 	}
-	// The face is deliberately rectilinear: half blocks would reintroduce the
-	// cut corners and staircased edges the block face replaces.
-	if strings.ContainsAny(text, "▀▄▌▐") {
-		t.Fatal("wordmark should only use full blocks")
+	// OpenCode's idiom spends half blocks on the curves and the soft baseline
+	// shading, so the face is built from ▀ and ▄ as well as full blocks.
+	if !strings.ContainsAny(text, "▀▄") {
+		t.Fatal("wordmark should use half-block shading like the reference logo")
+	}
+	if strings.ContainsAny(text, "_^~,") {
+		t.Fatalf("shadow legend leaked into the rendered wordmark: %q", text)
 	}
 	for _, row := range rows {
 		if ansi.StringWidth(row) != homeMarkWidth() {
 			t.Fatalf("wordmark row width = %d, want %d", ansi.StringWidth(row), homeMarkWidth())
 		}
+	}
+	// The leading word is muted, the trailing word bright and bold: the two-tone
+	// split is the point of the mark.
+	if !strings.Contains(rows[0], m.th.muted.Render("█")) {
+		t.Fatal("leading word should use the muted style")
+	}
+	if !strings.Contains(rows[0], m.th.textPrimary.Bold(true).Render("█")) {
+		t.Fatal("trailing word should use the bold primary style")
 	}
 	for _, choice := range welcomeChoices {
 		m.welcomeStyle = choice.style

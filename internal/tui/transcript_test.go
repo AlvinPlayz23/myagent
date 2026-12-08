@@ -128,13 +128,13 @@ func TestToolHeaderParts(t *testing.T) {
 		wantName   string
 		wantTarget string
 	}{
-		{"read", map[string]any{"path": "a.go"}, "read", "a.go"},
-		{"read", map[string]any{"file_path": "b.go"}, "read", "b.go"},
-		{"edit", map[string]any{"path": "c.go"}, "edit", "c.go"},
-		{"write", map[string]any{"path": "d.go"}, "write", "d.go"},
-		{"bash", map[string]any{"command": "go build ./..."}, "$", "go build ./..."},
-		{"bash", map[string]any{"command": "one\ntwo"}, "$", "one …"},
-		{"websearch", map[string]any{"query": "latest go release"}, "websearch", "latest go release"},
+		{"read", map[string]any{"path": "a.go"}, "Read", "a.go"},
+		{"read", map[string]any{"file_path": "b.go"}, "Read", "b.go"},
+		{"edit", map[string]any{"path": "c.go"}, "Edit", "c.go"},
+		{"write", map[string]any{"path": "d.go"}, "Write", "d.go"},
+		{"bash", map[string]any{"command": "go build ./..."}, "Ran", "go build ./..."},
+		{"bash", map[string]any{"command": "one\ntwo"}, "Ran", "one …"},
+		{"websearch", map[string]any{"query": "latest go release"}, "Search", "latest go release"},
 		{"grep", nil, "grep", ""},
 	}
 	for _, tc := range cases {
@@ -169,16 +169,18 @@ func TestRenderToolShowsMarkerAndMetadata(t *testing.T) {
 	tr.endTool("call", types.TextResult("line one\nline two", nil), false)
 
 	plain := ansi.Strip(tr.renderTool(b, 80))
-	if !strings.Contains(plain, "   → read main.go") {
-		t.Fatalf("missing OpenCode-style tool row: %q", plain)
+	if !strings.Contains(plain, "   ● Read main.go") {
+		t.Fatalf("missing dot/verb tool row: %q", plain)
 	}
 	// endTool overwrites the pinned duration with the real elapsed time, so
 	// assert the metadata shape rather than an exact duration value.
-	if !strings.Contains(plain, "2 lines") || !strings.Contains(plain, "17 B") {
-		t.Fatalf("missing line/byte metadata: %q", plain)
+	lines := strings.Split(plain, "\n")
+	if strings.Contains(lines[0], "2 lines") {
+		t.Fatalf("metadata rode the call row: %q", plain)
 	}
-	if !strings.Contains(plain, "     └") {
-		t.Fatalf("missing metadata leader: %q", plain)
+	if len(lines) < 2 || !strings.Contains(lines[1], "└ ") ||
+		!strings.Contains(lines[1], "2 lines") || !strings.Contains(lines[1], "17 B") {
+		t.Fatalf("metadata is not on its own leader row: %q", plain)
 	}
 }
 
@@ -190,7 +192,7 @@ func TestRenderToolPendingHasNoMetadata(t *testing.T) {
 	if strings.Contains(plain, "└") {
 		t.Fatalf("pending tool rendered metadata: %q", plain)
 	}
-	if !strings.Contains(plain, "   │ $ go test ./...") {
+	if !strings.Contains(plain, "   "+toolAnimFrames[0]+" Ran go test ./...") {
 		t.Fatalf("pending tool missing header: %q", plain)
 	}
 }
@@ -205,18 +207,18 @@ func TestFoldReadsCollapsesConsecutiveReads(t *testing.T) {
 	}
 
 	out := ansi.Strip(tr.render(80))
-	if !strings.Contains(out, "→ read ×3") || !strings.Contains(out, "└ → read 3 files") {
+	if !strings.Contains(out, "● Read ×3") || !strings.Contains(out, "└ Read 3 files") {
 		t.Fatalf("reads were not grouped: %q", out)
 	}
 
 	// ctrl+o restores the individual read blocks.
 	tr.toggleExpand()
 	expanded := ansi.Strip(tr.render(80))
-	if strings.Contains(expanded, "→ read ×3") {
+	if strings.Contains(expanded, "● Read ×3") {
 		t.Fatalf("expanded view kept the group: %q", expanded)
 	}
 	for _, path := range []string{"a.go", "b.go", "c.go"} {
-		if !strings.Contains(expanded, "   → read "+path) {
+		if !strings.Contains(expanded, "   ● Read "+path) {
 			t.Fatalf("expanded view missing individual read %q: %q", path, expanded)
 		}
 	}
@@ -337,7 +339,7 @@ func TestMessageComponentsUseOpenCodeLayout(t *testing.T) {
 
 	tr.startTool("call", "read", map[string]any{"path": "main.go"})
 	tool := ansi.Strip(tr.renderBlock(tr.blocks[len(tr.blocks)-1], 40))
-	if !strings.Contains(tool, "   │ read main.go") {
+	if !strings.Contains(tool, "   "+toolAnimFrames[0]+" Read main.go") {
 		t.Fatalf("pending tool missing status icon column: %q", tool)
 	}
 

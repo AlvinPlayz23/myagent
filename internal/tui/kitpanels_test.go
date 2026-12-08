@@ -145,11 +145,21 @@ func TestKitPanelProjections(t *testing.T) {
 		if state.Kind != "sessions" || state.SelectedID != "current-session" {
 			t.Fatalf("state = %+v", state)
 		}
-		if len(state.Items) != 3 || !state.Items[1].Header || state.Items[1].Title != "History" {
-			t.Fatalf("session rows = %+v, want current + History header", state.Items)
+		// One flat list: no pinned row and no grouping header, and the session
+		// in use is still identifiable from its meta column.
+		if len(state.Items) != 2 {
+			t.Fatalf("session rows = %+v, want one row per session", state.Items)
 		}
-		if !strings.Contains(state.Items[0].Title, "CURRENT") || state.Items[0].Footer != "current" {
-			t.Fatalf("current row = %+v", state.Items[0])
+		for _, item := range state.Items {
+			if item.Header {
+				t.Fatalf("session rows contain a header row: %+v", state.Items)
+			}
+		}
+		if !strings.Contains(state.Items[0].Footer, "current") {
+			t.Fatalf("current row = %+v, want a current marker", state.Items[0])
+		}
+		if strings.Contains(state.Items[1].Footer, "current") {
+			t.Fatalf("other row = %+v, want no current marker", state.Items[1])
 		}
 	})
 

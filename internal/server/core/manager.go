@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"os"
 	"sync"
 
 	"github.com/AlvinPlayz23/myagent/internal/agent"
@@ -32,6 +33,8 @@ type Options struct {
 	DefaultEffort llm.Effort
 	// NoPlugins disables plugins.json loading.
 	NoPlugins bool
+	// NoProjectHooks ignores project-local hooks (see plugin.LoadOptions).
+	NoProjectHooks bool
 	// DefaultProfile pins a profile for every session (fail-fast unknown).
 	DefaultProfile string
 	// DefaultDisabledTools lists tool names hidden from the model for every
@@ -62,6 +65,12 @@ type Manager struct {
 	// the current deny list; never across a session lock.
 	cfgMu           sync.Mutex
 	currentDisabled []string
+
+	// hookMu guards hookDispatchers. One dispatcher is shared per session so a
+	// profile switch or /tools change mutates the same instance the session's
+	// config points at (a new dispatcher would leave cfg.Hooks stale).
+	hookMu          sync.Mutex
+	hookDispatchers map[string]*plugin.Dispatcher
 }
 
 // NewManager builds a Manager. ctx bounds every run; cancel it on server
@@ -115,7 +124,7 @@ func (m *Manager) Create(connID string, p CreateParams) (*ServerSession, error) 
 		prof = m.opts.DefaultProfile
 	}
 	if prof != "" {
-		b := plugin.Load(cwd, m.opts.NoPlugins)
+		b := plugin.LoadWithOptions(cwd, plugin.LoadOptions{NoPlugins: m.opts.NoPlugins, NoProjectHooks: m.opts.NoProjectHooks})
 		if b.Profile(prof) == nil {
 			return nil, fmt.Errorf("unknown profile %q (available: %s)", prof, strings.Join(b.ProfileNames(), ", "))
 		}
@@ -223,13 +232,40 @@ func (m *Manager) newBase(cwd string, cfg func() agent.Config) *tools.Registry {
 // Every registry-recomposing path (session wrap, SetDisabledTools, SetProfile,
 // ToolCatalog) starts here so a new tool source cannot be added to one path
 // and silently missed by the others.
-func (m *Manager) baseRegistry(cwd, sessionID string, cfg func() agent.Config) (*tools.Registry, *plugin.Bundle) {
-	bundle := plugin.Load(cwd, m.opts.NoPlugins)
+func (m *Manager) baseRegistry(cwd, sessionID string, cfg func() agent.Config) (*tools.Registry, *plugin.Bundle, *plugin.Dispatcher) {
+	bundle := plugin.LoadWithOptions(cwd, plugin.LoadOptions{NoPlugins: m.opts.NoPlugins, NoProjectHooks: m.opts.NoProjectHooks})
 	reg := m.newBase(cwd, cfg)
 	for _, st := range plugin.ShellTools(bundle.Tools, cwd, sessionID) {
 		reg.Add(st)
 	}
-	return reg, bundle
+	d := m.dispatcherFor(cwd, sessionID, bundle.Hooks)
+	return plugin.WrapHooks(reg, d), bundle, d
+}
+
+// dispatcherFor returns the session's shared hook dispatcher, creating it on
+// first use. A nil return means no hooks are configured.
+func (m *Manager) dispatcherFor(cwd, sessionID string, hooks []plugin.HookDef) *plugin.Dispatcher {
+	m.hookMu.Lock()
+	defer m.hookMu.Unlock()
+	key := sessionID
+	if key == "" {
+		key = "\x00pending"
+	}
+	if d, ok := m.hookDispatchers[key]; ok {
+		d.SetCwd(cwd)
+		return d
+	}
+	d := plugin.NewDispatcher(hooks, plugin.HookEnv{Cwd: cwd, SessionID: sessionID})
+	if d == nil {
+		return nil
+	}
+	// serve owns stderr, so runtime hook failures are logged there.
+	d.OnWarning(func(msg string) { fmt.Fprintln(os.Stderr, "hook warning: "+msg) })
+	if m.hookDispatchers == nil {
+		m.hookDispatchers = map[string]*plugin.Dispatcher{}
+	}
+	m.hookDispatchers[key] = d
+	return d
 }
 
 // wrap builds the ServerSession over an open session file. An Apply failure
@@ -241,7 +277,7 @@ func (m *Manager) wrap(sess *session.Session, provider llm.Provider, model llm.M
 	if sess != nil {
 		sessID = sess.ID()
 	}
-	registry, bundle := m.baseRegistry(cwd, sessID, func() agent.Config { return ss.Config() })
+	registry, bundle, dispatcher := m.baseRegistry(cwd, sessID, func() agent.Config { return ss.Config() })
 	basePrompt := agent.BuildSystemPrompt(registry, cwd)
 	systemPrompt := basePrompt
 	// Snapshot the deny list under cfgMu: a concurrent client may be saving a
@@ -277,6 +313,11 @@ func (m *Manager) wrap(sess *session.Session, provider llm.Provider, model llm.M
 		SystemPrompt:       systemPrompt,
 		CompactionSettings: m.opts.CompactionSettings,
 		Effort:             effort,
+		Hooks:              dispatcher,
+	}
+	if dispatcher != nil {
+		dispatcher.SetModel(model.Provider, model.ID)
+		dispatcher.SetProfile(want)
 	}
 	ss = newServerSession(m.ctx, sess, cfg, model.Provider+"/"+model.ID, cwd)
 	return ss, nil
@@ -312,7 +353,7 @@ func (m *Manager) SetDisabledTools(connID, sessionID string, disabled []string) 
 	if ss.Running() {
 		return ErrBusy
 	}
-	base, bundle := m.baseRegistry(ss.Cwd(), ss.ID(), ss.Config)
+	base, bundle, _ := m.baseRegistry(ss.Cwd(), ss.ID(), ss.Config)
 	profile := ss.ActiveProfile()
 	reg, prompt := base, agent.BuildSystemPrompt(base, ss.Cwd())
 	if profile == "" {
@@ -358,7 +399,7 @@ func (m *Manager) ToolCatalog(connID, sessionID string) (available []ToolInfo, d
 	if err != nil {
 		return nil, nil, false, err
 	}
-	base, bundle := m.baseRegistry(ss.Cwd(), ss.ID(), ss.Config)
+	base, bundle, _ := m.baseRegistry(ss.Cwd(), ss.ID(), ss.Config)
 	if profile := ss.ActiveProfile(); profile != "" {
 		if def := bundle.Profile(profile); def != nil {
 			base = plugin.FilteredRegistry(base, def.Tools)
@@ -399,18 +440,24 @@ func (m *Manager) SetProfile(connID, sessionID, profile string) error {
 		return err
 	}
 	if profile == "" || profile == "reset" {
-		base, _ := m.baseRegistry(ss.Cwd(), ss.ID(), ss.Config)
+		base, _, d := m.baseRegistry(ss.Cwd(), ss.ID(), ss.Config)
 		base = base.Without(ss.DisabledTools())
+		if d != nil {
+			d.SetProfile("")
+		}
 		effort, nerr := llm.NormalizeEffort(ss.Model(), m.opts.DefaultEffort)
 		if nerr != nil {
 			effort = ""
 		}
 		return ss.SetProfile(base, agent.BuildSystemPrompt(base, ss.Cwd(), ss.DisabledTools()...), effort, "", ss.DisabledTools())
 	}
-	base, bundle := m.baseRegistry(ss.Cwd(), ss.ID(), ss.Config)
+	base, bundle, d := m.baseRegistry(ss.Cwd(), ss.ID(), ss.Config)
 	applied, err := plugin.Apply(bundle, base, agent.BuildSystemPrompt(base, ss.Cwd()), ss.Cwd(), profile, ss.DisabledTools()...)
 	if err != nil {
 		return err
+	}
+	if d != nil {
+		d.SetProfile(profile)
 	}
 	effort := ss.Effort()
 	if applied.Effort != "" {
