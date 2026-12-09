@@ -2,9 +2,11 @@ package tui
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/AlvinPlayz23/myagent/internal/plugin"
+	"github.com/AlvinPlayz23/myagent/internal/skills"
 )
 
 type commandKind int
@@ -30,6 +32,7 @@ const (
 	commandPaste
 	commandTools
 	commandUsage
+	commandSkills
 )
 
 type slashCommand struct {
@@ -65,6 +68,7 @@ var commandItems = []commandItem{
 	{name: "/init", label: "Initialize workspace", usage: "/init", description: "Analyse this repo and write an AGENTS.md", kind: commandInit},
 	{name: "/thinking", label: "Toggle reasoning", usage: "/thinking [on|off]", description: "Show or hide the model's thinking in the transcript", kind: commandThinking},
 	{name: "/tools", label: "Manage tools", usage: "/tools", description: "Enable or disable tools for the model", kind: commandTools},
+	{name: "/skills", label: "List skills", usage: "/skills", description: "List discovered skills and where they load from", kind: commandSkills},
 	{name: "/usage", label: "Toggle usage sidebar", usage: "/usage", description: "Show or hide the usage sidebar", kind: commandUsage},
 	{name: "/mouse", label: "Toggle mouse capture", usage: "/mouse [on|off]", description: "Toggle mouse clicks and hover (off restores native selection)", kind: commandMouse},
 	{name: "/paste", label: "Paste attachment", usage: "/paste", description: "Attach the clipboard image (works when ctrl+v is intercepted)", kind: commandPaste},
@@ -281,6 +285,26 @@ you were unsure about.`
 
 var helpText = buildHelpText()
 
+// showSkills lists every discovered skill with its source and path, or the
+// folders searched when none are installed.
+func (m *model) showSkills() {
+	list := skills.Discover(m.cwd)
+	if len(list) == 0 {
+		m.transcript.addNotice("No skills found. Add .agents/skills/<name>/SKILL.md to this project, or install one in: " + strings.Join(skills.SearchPaths(m.cwd), ", "))
+		m.refreshViewport()
+		return
+	}
+	var b strings.Builder
+	b.WriteString("Skills (type $name to activate):\n")
+	for _, skill := range list {
+		fmt.Fprintf(&b, "  $%-22s [%s]\n", skill.Name, skill.Source)
+		fmt.Fprintf(&b, "      %s\n", strings.Join(strings.Fields(skill.Description), " "))
+		fmt.Fprintf(&b, "      %s\n", filepath.ToSlash(skill.Path))
+	}
+	m.transcript.addNotice(strings.TrimRight(b.String(), "\n"))
+	m.refreshViewport()
+}
+
 func buildHelpText(extra ...string) string {
 	var b strings.Builder
 	b.WriteString("Commands:\n")
@@ -294,6 +318,7 @@ func buildHelpText(extra ...string) string {
 		b.WriteString(e)
 	}
 	b.WriteString("\nKeys: enter send/queue follow-up, ctrl+v or alt+v paste, /paste fallback, ctrl+enter newline, alt+enter steer, esc cancel, ctrl+p command menu, ctrl+o expand details, ctrl+c clear draft then quit")
+	b.WriteString("\nSkills: type $ to pick a skill, or $name to activate one (for example $ui-review)")
 	b.WriteString("\nImages: press ctrl+v or alt+v (or run /paste) for a clipboard image, or mention a png, jpeg, gif, or webp file with @path")
 	return b.String()
 }

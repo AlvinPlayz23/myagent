@@ -11,6 +11,7 @@ import (
 	"github.com/AlvinPlayz23/myagent/internal/llm"
 	modelcatalog "github.com/AlvinPlayz23/myagent/internal/models"
 	"github.com/AlvinPlayz23/myagent/internal/session"
+	"github.com/AlvinPlayz23/myagent/internal/skills"
 )
 
 // kitPanelKind names the active inline panel in legacy key-precedence order.
@@ -40,6 +41,8 @@ func (m *model) kitPanelKind() string {
 		return "provider-key"
 	case m.providers.active:
 		return "providers"
+	case m.skills.active:
+		return "skills"
 	case m.files.active:
 		return "files"
 	case m.picker.active:
@@ -78,6 +81,8 @@ func (m *model) KitPicker() (KitPickerState, bool) {
 		return m.kitProviderPicker(), true
 	case "files":
 		return m.kitFilePicker(), true
+	case "skills":
+		return m.kitSkillPicker(), true
 	default:
 		return KitPickerState{}, false
 	}
@@ -126,7 +131,7 @@ func (m *model) kitCommandPicker() KitPickerState {
 			for _, item := range m.picker.items {
 				category := "Suggested"
 				switch item.kind {
-				case commandCompact, commandClear, commandNew, commandResume, commandRename, commandExport, commandInit:
+				case commandCompact, commandClear, commandNew, commandResume, commandRename, commandExport, commandInit, commandSkills:
 					category = "Session"
 				case commandThinking, commandTools, commandMouse, commandPaste:
 					category = "Tools & interface"
@@ -438,6 +443,30 @@ func (m *model) kitFilePicker() KitPickerState {
 	return state
 }
 
+// kitSkillPicker projects the inline $ menu. Rows carry the skill name and a
+// one-line description; selecting inserts $name without submitting.
+func (m *model) kitSkillPicker() KitPickerState {
+	state := KitPickerState{
+		Kind:         "skills",
+		Mode:         KitPickerList,
+		Title:        "Skills",
+		Hint:         "↑/↓ select, enter or tab insert",
+		ConfirmLabel: "insert",
+	}
+	if skill, ok := m.skills.selected(); ok {
+		state.SelectedID = skill.Name
+	}
+	for _, index := range m.skills.matched {
+		skill := m.skills.items[index]
+		state.Items = append(state.Items, KitPickerItem{
+			ID:    skill.Name,
+			Title: "$" + skill.Name,
+			Desc:  strings.Join(strings.Fields(skill.Description), " "),
+		})
+	}
+	return state
+}
+
 // KitPickerAccept applies a row click/footer action. A row that is not the
 // current legacy selection only moves the cursor; activating the selected row
 // runs the same action as that panel's Enter key.
@@ -556,6 +585,16 @@ func (m *model) KitPickerAccept(id string) tea.Cmd {
 			return cmd
 		}
 		m.providers.sel = index
+	case "skills":
+		index := kitSkillIndex(m.skills.items, m.skills.matched, id)
+		if index < 0 {
+			return nil
+		}
+		if m.skills.sel == index {
+			_, cmd := m.acceptSkillPicker()
+			return cmd
+		}
+		m.skills.sel = index
 	case "files":
 		index := kitFileIndex(m.files.items, m.files.matched, id)
 		if index < 0 {
@@ -631,6 +670,9 @@ func (m *model) KitPickerCancel() tea.Cmd {
 	case "providers":
 		m.providers.close()
 		m.statusMsg = "Provider selection cancelled."
+		m.updateLayout()
+	case "skills":
+		m.skills.dismiss(m.input.Value())
 		m.updateLayout()
 	case "files":
 		m.files.dismiss(m.input.Value())
@@ -749,6 +791,15 @@ func kitProviderIndex(items []modelcatalog.Provider, id string) int {
 func kitFileIndex(items []string, matched []int, path string) int {
 	for i, index := range matched {
 		if index >= 0 && index < len(items) && items[index] == path {
+			return i
+		}
+	}
+	return -1
+}
+
+func kitSkillIndex(items []skills.Skill, matched []int, name string) int {
+	for i, index := range matched {
+		if index >= 0 && index < len(items) && items[index].Name == name {
 			return i
 		}
 	}

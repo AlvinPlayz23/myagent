@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/AlvinPlayz23/myagent/internal/config"
+	"github.com/AlvinPlayz23/myagent/internal/skills"
 	"github.com/AlvinPlayz23/myagent/internal/tools"
 )
 
@@ -77,6 +78,12 @@ func BuildSystemPrompt(reg *tools.Registry, cwd string, disabled ...string) stri
 	}
 	b.WriteString(guidelinesMarker)
 	b.WriteString(guidelines)
+	// Skills sit between the guidelines and the working directory so the
+	// profile-instruction and repository-guidance markers below keep their
+	// positional contract.
+	if section := skills.PromptSection(cwd); section != "" {
+		b.WriteString(section)
+	}
 	b.WriteString(cwdMarker)
 	b.WriteString(promptCwd)
 	if guidance := loadRepositoryGuidance(cwd); guidance != "" {
