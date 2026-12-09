@@ -1100,8 +1100,10 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.welcomeFrame = (m.welcomeFrame + 1) % welcomeFrameCount
 			refresh = true
 		}
-		// Coalesced stream deltas paint here, at most once per frame.
-		if refresh || m.paintPending {
+		// Coalesced stream deltas paint here, at most once per frame. A held
+		// streaming block whose window expired also needs a frame even when the
+		// run looks idle (for example animations off, or a paused producer).
+		if refresh || m.paintPending || m.transcript.streamHoldDue(time.Now()) {
 			m.refreshViewport()
 		}
 		return m, tickCmd()

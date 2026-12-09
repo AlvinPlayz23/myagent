@@ -33,10 +33,12 @@ def main():
 
     args = dict(payload.get("args") or {})
     try:
-        limit = int(args.get("limit", MAX_LINES))
-    except (TypeError, ValueError):
-        limit = MAX_LINES
-    if limit <= 0 or limit > MAX_LINES:
+        limit = int(args["limit"])
+    except (KeyError, TypeError, ValueError):
+        limit = None
+    # An omitted limit is not "small enough": the read tool would fall back to
+    # its much larger default cap. Set our ceiling explicitly in that case too.
+    if limit is None or limit <= 0 or limit > MAX_LINES:
         args["limit"] = MAX_LINES
         print(json.dumps({"args": args}))
         return 0

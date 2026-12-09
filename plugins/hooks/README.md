@@ -12,7 +12,7 @@ Every script is Python 3 stdlib-only: it reads one JSON payload on stdin and
 | `cap_read_lines.py` | `tool.before` | **Args rewrite** (`{"args": {...}}`); later hooks see the new args. |
 | `autoformat.py` | `tool.after` | **Result rewrite** (`{"text": ...}`); runs a formatter, keeps the original result and appends a summary. |
 | `event_log.py` | `session.*`, `prompt.submit` | **Observe-only**; appends payloads to a JSONL file. |
-| `notify_done.py` | `session.end` | Observe-only, printing to *stderr* (stdout is reserved for the protocol). |
+| `notify_done.py` | `session.end` | Observe-only; appends a summary to `MYAGENT_HOOK_NOTIFY_LOG` (default `~/.myagent/notifications.log`). |
 | `selftest.py` | — | Feeds sample payloads to all scripts and checks their answers. |
 
 ## Install
@@ -51,7 +51,9 @@ hook should return for a sample payload.
    events also have `tool`, `toolCallId`, `args`, and `rendered` for plugin
    shell tools. Subagent runs add `taskId` and `parentSessionId`.
 2. Print one JSON object as the **last** line of stdout (earlier lines may be
-   logs). For observe-only events print nothing at all.
+   logs). For observe-only events print nothing at all. Successful stderr is
+   discarded, so use a log file, webhook, or desktop notification for output
+   you want to keep (see `notify_done.py`).
 3. For `tool.before`: `{"decision":"deny","reason":"..."}` blocks;
    `{"args":{...}}` replaces all tool args, while `{"argsPatch":{...}}`
    shallow-merges (a `null` value deletes a key). Rewrites are cumulative:

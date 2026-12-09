@@ -142,17 +142,37 @@ func (t *hookTool) payload(ctx context.Context, name, toolCallID string, args ma
 	return payload
 }
 
+// SetSessionID forwards to the inner tool so a plugin shell tool keeps the live
+// {{.sessionId}} value even when it is wrapped by the hook layer. The TUI calls
+// this when the first session is created or another one is resumed.
+func (t *hookTool) SetSessionID(id string) {
+	if setter, ok := t.inner.(interface{ SetSessionID(string) }); ok {
+		setter.SetSessionID(id)
+	}
+}
+
+// renderedFor returns the shell command the inner tool would run for args.
+func (t *hookTool) renderedFor(args map[string]any) (string, bool) {
+	r, ok := t.inner.(RenderedCommand)
+	if !ok {
+		return "", false
+	}
+	rendered, err := r.Render(args)
+	if err != nil {
+		return "", false
+	}
+	return rendered, true
+}
+
 func (t *hookTool) Execute(ctx context.Context, toolCallID string, args map[string]any) (*types.ToolResult, error) {
 	name := t.inner.Name()
 
 	if t.hasBefore {
 		payload := t.payload(ctx, name, toolCallID, args)
-		if r, ok := t.inner.(RenderedCommand); ok {
-			if rendered, err := r.Render(args); err == nil {
-				payload["rendered"] = rendered
-			}
+		if rendered, ok := t.renderedFor(args); ok {
+			payload["rendered"] = rendered
 		}
-		out := t.d.Dispatch(ctx, HookToolBefore, payload)
+		out := t.d.DispatchBefore(ctx, payload, t.renderedFor)
 		if out.Denied {
 			return nil, fmt.Errorf("hook %q denied %s: %s", out.Hook, name, out.Reason)
 		}

@@ -84,6 +84,9 @@ CASES = [
     ("cap-read-lines leaves small limit alone", "cap_read_lines.py",
      dict(BASE, tool="read", args={"filePath": "big.txt", "limit": 30}),
      {}),
+    ("cap-read-lines sets a missing limit", "cap_read_lines.py",
+     dict(BASE, tool="read", args={"filePath": "big.txt"}),
+     {"args": {"filePath": "big.txt", "limit": 200}}),
     ("cap-read-lines ignores other tools", "cap_read_lines.py",
      dict(BASE, tool="bash", args={"command": "echo hi", "limit": 9999}),
      {}),
@@ -148,7 +151,8 @@ def main():
     # protocol), and event_log must append one JSONL line when configured.
     with tempfile.TemporaryDirectory() as tmp:
         log = os.path.join(tmp, "events.jsonl")
-        env = {"MYAGENT_HOOK_LOG": log}
+        notify = os.path.join(tmp, "notifications.log")
+        env = {"MYAGENT_HOOK_LOG": log, "MYAGENT_HOOK_NOTIFY_LOG": notify}
         for script, event in [
             ("event_log.py", "session.start"),
             ("event_log.py", "prompt.submit"),
@@ -181,6 +185,18 @@ def main():
                 print("ok    event_log wrote 3 JSONL records")
             else:
                 print("FAIL  event_log records = %s" % lines)
+                failures += 1
+        try:
+            with open(notify, encoding="utf-8") as f:
+                notes = f.read().splitlines()
+        except OSError as exc:
+            print("FAIL  notify_done did not write its log: %s" % exc)
+            failures += 1
+        else:
+            if len(notes) == 1 and "run finished" in notes[0]:
+                print("ok    notify_done wrote one completion record")
+            else:
+                print("FAIL  notify_done records = %s" % notes)
                 failures += 1
 
     if failures:

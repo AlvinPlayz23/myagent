@@ -82,6 +82,11 @@ type hookResponse struct {
 	IsError   *bool          `json:"isError"`
 }
 
+// RenderArgs turns a tool's arguments into the shell command it would execute.
+// The bool is false when the tool cannot render (or rendering fails), which
+// removes the stale "rendered" field from the next hook's payload.
+type RenderArgs func(map[string]any) (string, bool)
+
 // chainState carries the cumulative result of the hooks dispatched so far.
 // Dispatch rebuilds the payload for each hook from the caller's original map
 // plus this state, so a hook never mutates the map its caller owns and hook N+1
@@ -94,12 +99,22 @@ type chainState struct {
 }
 
 // body builds the payload for the next hook in the chain.
-func (s *chainState) body(event string, payload map[string]any) map[string]any {
+func (s *chainState) body(event string, payload map[string]any, render RenderArgs) map[string]any {
 	body := clonePayload(payload)
 	switch event {
 	case HookToolBefore:
 		if s.args != nil {
 			body["args"] = s.args
+			// The rendered command is derived from args, so a chained rewrite
+			// must rebuild it: a later guard has to check the command that will
+			// actually run, not the original one.
+			if render != nil {
+				if rendered, ok := render(s.args); ok {
+					body["rendered"] = rendered
+				} else {
+					delete(body, "rendered")
+				}
+			}
 		}
 	case HookToolAfter:
 		body["isError"] = s.isError
@@ -321,6 +336,18 @@ func (d *Dispatcher) warn(msg string) {
 // a warning, or a denial when the hook opted into fail-closed with
 // "onError": "deny" (tool.before only).
 func (d *Dispatcher) Dispatch(ctx context.Context, event string, payload map[string]any) Outcome {
+	return d.dispatch(ctx, event, payload, nil)
+}
+
+// DispatchBefore runs only tool.before hooks, with render used to refresh the
+// payload's "rendered" command after each args rewrite. Tools that can render a
+// command (plugin.ShellTool) use it so later guards see the command that will
+// actually execute.
+func (d *Dispatcher) DispatchBefore(ctx context.Context, payload map[string]any, render RenderArgs) Outcome {
+	return d.dispatch(ctx, HookToolBefore, payload, render)
+}
+
+func (d *Dispatcher) dispatch(ctx context.Context, event string, payload map[string]any, render RenderArgs) Outcome {
 	var out Outcome
 	if d == nil || !d.HasEvent(event) || hookDepthActive() {
 		return out
@@ -347,7 +374,7 @@ func (d *Dispatcher) Dispatch(ctx context.Context, event string, payload map[str
 			timeout = remaining
 		}
 		started := time.Now()
-		resp, ok, warn := d.run(ctx, h, event, state.body(event, payload), timeout)
+		resp, ok, warn := d.run(ctx, h, event, state.body(event, payload, render), timeout)
 		elapsed := time.Since(started)
 		if warn != "" {
 			d.warn(warn)

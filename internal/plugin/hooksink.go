@@ -32,6 +32,7 @@ type sinkState struct {
 	toolCalls  int
 	stopReason string
 	errText    string
+	ended      bool
 }
 
 func (s *sinkState) observe(ctx context.Context, d *Dispatcher, ev types.AgentEvent) {
@@ -55,6 +56,12 @@ func (s *sinkState) observe(ctx context.Context, d *Dispatcher, ev types.AgentEv
 	}
 	switch ev.Type {
 	case types.EventAgentStart:
+		// A Loop may run more than once; each run starts a fresh end cycle.
+		s.start = time.Now()
+		s.toolCalls = 0
+		s.stopReason = ""
+		s.errText = ""
+		s.ended = false
 		payload := clonePayload(base)
 		payload["model"] = env.Model
 		payload["provider"] = env.Provider
@@ -79,12 +86,21 @@ func (s *sinkState) observe(ctx context.Context, d *Dispatcher, ev types.AgentEv
 		}
 		s.toolCalls += len(ev.Message.ToolCalls())
 	case types.EventAgentEnd:
+		if s.ended {
+			return
+		}
+		s.ended = true
 		payload := clonePayload(base)
 		payload["stopReason"] = s.stopReason
 		payload["error"] = s.errText
 		payload["toolCalls"] = s.toolCalls
 		payload["durationMs"] = time.Since(s.start).Milliseconds()
-		d.Dispatch(ctx, HookSessionEnd, payload)
+		// A cancelled or failed run still needs its end hooks (logs, cleanup,
+		// notifications). The run context is already dead on those paths, so the
+		// end chain gets its own bounded context instead of inheriting it.
+		endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), hookDispatchBudget)
+		defer cancel()
+		d.Dispatch(endCtx, HookSessionEnd, payload)
 	}
 }
 

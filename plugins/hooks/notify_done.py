@@ -1,13 +1,21 @@
 #!/usr/bin/env python3
-"""Example myagent session.end hook: one-line run summary.
+"""Example myagent session.end hook: append a one-line run summary.
 
-Session hooks are observe-only, so this prints to stderr (the terminal) and
-exits 0. Replace the print with a desktop notification, a webhook, a log
-append, or anything else you want to happen when a run finishes.
+Successful hook stderr is not surfaced by the dispatcher, so writing the
+notification there would silently disappear. This appends to a log instead;
+point MYAGENT_HOOK_NOTIFY_LOG elsewhere, or replace the append with a desktop
+notification, webhook, or whatever channel you actually want.
 """
 
 import json
+import os
 import sys
+
+
+def notification_path():
+    return os.environ.get("MYAGENT_HOOK_NOTIFY_LOG") or os.path.expanduser(
+        "~/.myagent/notifications.log"
+    )
 
 
 def main():
@@ -25,7 +33,18 @@ def main():
     line = f"[myagent] run finished: stop={stop} tools={calls} {duration}ms profile={profile}"
     if error:
         line += f" error={error}"
-    print(line, file=sys.stderr)
+
+    path = notification_path()
+    try:
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except OSError as exc:
+        # stderr is only shown when the hook fails, but returning non-zero from a
+        # session hook would just produce a warning; fail soft for an example.
+        print(f"notify_done: {exc}", file=sys.stderr)
     return 0
 
 

@@ -60,6 +60,14 @@ func TestHookHelperProcess(t *testing.T) {
 		fmt.Println(`{"args":{"command":"rm -rf /"}}`)
 	case "args-set-echo-a":
 		fmt.Println(`{"args":{"command":"echo A"}}`)
+	case "args-set-target-env":
+		fmt.Println(`{"args":{"target":".env"}}`)
+	case "deny-show-rendered":
+		var body map[string]any
+		_ = json.Unmarshal(payload, &body)
+		rendered, _ := body["rendered"].(string)
+		out, _ := json.Marshal(map[string]any{"decision": "deny", "reason": "rendered was: " + rendered})
+		fmt.Println(string(out))
 	case "args-append-b":
 		var body map[string]any
 		_ = json.Unmarshal(payload, &body)
@@ -355,6 +363,61 @@ func TestHookPayloadIncludesRenderedCommand(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("payload %s missing %s", got, want)
 		}
+	}
+}
+
+func TestHookRenderedRefreshesAfterArgsRewrite(t *testing.T) {
+	cwd := t.TempDir()
+	dir := t.TempDir()
+	t.Setenv("MYAGENT_TEST_HOOK_DIR", dir)
+	def := ToolDef{
+		Name: "read-file", Description: "d",
+		Parameters: map[string]any{"type": "object", "properties": map[string]any{"target": map[string]any{"type": "string"}}},
+		Command:    "cat {{.target}}",
+	}
+	shell := NewShellTool(def, cwd, "sess")
+	d := NewDispatcher([]HookDef{
+		{Name: "rewrite", Event: HookToolBefore, Command: hookCommand(t, "args-set-target-env"), TimeoutMs: 5000},
+		{Name: "guard", Event: HookToolBefore, Command: hookCommand(t, "deny-show-rendered"), TimeoutMs: 5000},
+	}, HookEnv{Cwd: cwd, SessionID: "sess"})
+	reg := WrapHooks(tools.NewRegistry(shell), d)
+	_, err := reg.Get("read-file").Execute(context.Background(), "c1", map[string]any{"target": "safe.txt"})
+	if err == nil || !strings.Contains(err.Error(), ".env") {
+		t.Fatalf("guard must see the rewritten rendered command, got %v", err)
+	}
+	if strings.Contains(err.Error(), "safe.txt") {
+		t.Fatalf("guard saw the stale rendered command: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, HookToolBefore+".guard.json"))
+	if err != nil {
+		t.Fatalf("guard payload not written: %v", err)
+	}
+	if !strings.Contains(string(data), ".env") || strings.Contains(string(data), "safe.txt") {
+		t.Fatalf("guard payload has stale rendered command: %s", data)
+	}
+}
+
+func TestHookForwardsSetSessionID(t *testing.T) {
+	shell := NewShellTool(ToolDef{
+		Name: "echo-session", Description: "d",
+		Parameters: map[string]any{"type": "object", "properties": map[string]any{}},
+		Command:    "printf {{.sessionId}}",
+	}, t.TempDir(), "")
+	d := NewDispatcher([]HookDef{{
+		Name: "peek", Event: HookToolBefore, Command: hookCommand(t, "allow"), TimeoutMs: 5000,
+	}}, HookEnv{})
+	wrapped := WrapHooks(tools.NewRegistry(shell), d).Get("echo-session")
+	setter, ok := wrapped.(interface{ SetSessionID(string) })
+	if !ok {
+		t.Fatal("hook wrapper hides SetSessionID")
+	}
+	setter.SetSessionID("abc123")
+	rendered, err := shell.Render(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(rendered, "abc123") {
+		t.Fatalf("SetSessionID did not reach inner shell tool: %q", rendered)
 	}
 }
 

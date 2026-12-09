@@ -11,6 +11,38 @@ import (
 	"github.com/AlvinPlayz23/myagent/internal/types"
 )
 
+func TestStreamHoldDeadlineDoesNotSlideWithDeltas(t *testing.T) {
+	tr := newTranscript(newTheme(), newMDRenderer())
+	tr.beginAssistant()
+	tr.appendAssistantDelta("a")
+	tr.render(80) // prime the cache; this clears the first hold
+	tr.appendAssistantDelta("b")
+	b := tr.blocks[tr.streamingIdx]
+	first := b.streamHoldUntil
+	time.Sleep(2 * time.Millisecond)
+	tr.appendAssistantDelta("c")
+	if !b.streamHoldUntil.Equal(first) {
+		t.Fatalf("delta pushed stream hold deadline: %v -> %v", first, b.streamHoldUntil)
+	}
+	if tr.streamHoldDue(time.Now()) {
+		t.Fatal("hold should still be active before its deadline")
+	}
+
+	// Expire the hold: the block renders the accumulated text and clears the
+	// hold so the next delta (or ticker) starts a new window.
+	b.streamHoldUntil = time.Now().Add(-time.Millisecond)
+	if !tr.streamHoldDue(time.Now()) {
+		t.Fatal("expired hold should request a redraw")
+	}
+	tr.render(80)
+	if b.streamHold {
+		t.Fatal("rendering an expired hold must clear it")
+	}
+	if !strings.Contains(b.cached, "abc") {
+		t.Fatalf("held cache was not refreshed: %q", b.cached)
+	}
+}
+
 func TestProposalDiffForWrite(t *testing.T) {
 	diff := proposalDiff("write", map[string]any{
 		"path":    "internal/tui/new.go",

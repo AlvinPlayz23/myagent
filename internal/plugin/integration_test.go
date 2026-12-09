@@ -192,6 +192,50 @@ func TestHooksDisabledSpawnsNothing(t *testing.T) {
 	}
 }
 
+// blockingProvider holds the run open until its context is cancelled, then
+// fails like a provider that never produced a response.
+type blockingProvider struct{ started chan struct{} }
+
+func (p *blockingProvider) Stream(ctx context.Context, _ llm.Model, _ llm.Request) (<-chan llm.StreamEvent, error) {
+	close(p.started)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// TestSessionEndFiresOnCancelledRun pins the abort path: no normal agent_end is
+// reached, yet session.end still runs once with its own live, bounded context.
+func TestSessionEndFiresOnCancelledRun(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MYAGENT_TEST_HOOK_DIR", dir)
+	d := NewDispatcher([]HookDef{{
+		Name: "end", Event: HookSessionEnd, Command: hookCommand(t, "allow"), TimeoutMs: 5000,
+	}}, HookEnv{Cwd: dir, SessionID: "s"})
+	provider := &blockingProvider{started: make(chan struct{})}
+	loop := agent.New(agent.Config{
+		Provider: provider,
+		Model:    llm.Model{ID: "fake"},
+		Registry: tools.NewRegistry(),
+		Hooks:    d,
+	}, nil, func(context.Context, types.AgentEvent) error { return nil })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := loop.Run(ctx, []types.Message{{
+			Role: types.RoleUser, Content: []types.ContentBlock{types.TextBlock("go")},
+		}})
+		done <- err
+	}()
+	<-provider.started
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("expected cancellation error")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "session.end.end.json")); err != nil {
+		t.Fatalf("session.end did not fire on cancel: %v", err)
+	}
+}
+
 func readPayload(t *testing.T, path string) map[string]any {
 	t.Helper()
 	data, err := os.ReadFile(path)

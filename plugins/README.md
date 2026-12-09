@@ -24,7 +24,8 @@ myagent plugin hook-test protect-env --tool read
 ```
 
 `protect-env` denies `read`/`bash` calls that touch a `.env` file (and fails
-closed on a broken payload). `notify-done` prints a one-line run summary on
+closed on a broken payload). `notify-done` appends a one-line run summary to
+`MYAGENT_HOOK_NOTIFY_LOG` (default `~/.myagent/notifications.log`) on
 `session.end`.
 
 ## The plugins

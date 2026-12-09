@@ -165,7 +165,7 @@ type transcript struct {
 	// mouse row to its block is a binary search instead of a full re-render and
 	// strings.Split of the whole transcript. Mouse hover arrives on every motion
 	// event (MouseModeAllMotion), which made hit testing O(transcript).
-	layout       transcriptLayout
+	layout transcriptLayout
 }
 
 // touch records a mutation for the retained shell's dirty tracking.
@@ -317,9 +317,26 @@ func (t *transcript) appendAssistantDelta(delta string) {
 	b := t.blocks[t.streamingIdx]
 	b.text += delta
 	b.cacheValid = false
-	b.streamHold = true
-	b.streamHoldUntil = time.Now().Add(streamHoldWindow)
+	// Only the first delta after a redraw arms the hold. Re-arming on every
+	// delta would push the deadline past each ticker frame, so a steady stream
+	// with sub-window gaps would never repaint until the answer ended.
+	if !b.streamHold {
+		b.streamHold = true
+		b.streamHoldUntil = time.Now().Add(streamHoldWindow)
+	}
 	t.touch()
+}
+
+// streamHoldDue reports whether a held streaming block is ready to repaint. The
+// ticker uses it to request a redraw when the hold expired without a new delta,
+// so the last cached paint cannot linger until the next unrelated event.
+func (t *transcript) streamHoldDue(now time.Time) bool {
+	for _, b := range t.blocks {
+		if b.streamHold && !now.Before(b.streamHoldUntil) && b.cached != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // beginThinking starts a new (empty) streaming thinking block. An empty
