@@ -945,7 +945,15 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.input.Value() != previous {
 			m.historyIndex = -1
 		}
-		m.syncPickers()
+		// Pasted text is content, not a picker query. Pasted code containing
+		// "@param" or a line starting with "/*" must not open the mention or
+		// command menus; only typed keys drive them (via onKey/syncPickers).
+		m.files.close()
+		if m.picker.pinned {
+			m.picker.sync(m.input.Value())
+		} else {
+			m.picker.close()
+		}
 		m.updateLayout()
 		return m, cmd
 
@@ -2042,7 +2050,7 @@ func (m *model) submit(mode submissionMode) (tea.Model, tea.Cmd) {
 	m.picker.close()
 	m.files.close()
 	m.updateLayout()
-	if strings.HasPrefix(text, "/") {
+	if isSlashCommandText(text) {
 		m.input.Reset()
 		m.historyIndex = -1
 		// Resetting shrinks a grown composer, so the transcript reclaims its rows.
@@ -2154,6 +2162,31 @@ func (m *model) navigatePromptHistory(direction int) bool {
 	}
 	m.syncPickers()
 	m.updateLayout()
+	return true
+}
+
+// isSlashCommandText reports whether text is a command the user typed rather
+// than pasted content that merely begins with "/". Commands are a slash plus a
+// word ("/help", "/models"). Paths ("/tmp/out.log"), C comments ("/* ... */",
+// "// ..."), and a bare "/" are ordinary prompts and must not be swallowed by
+// the command parser.
+func isSlashCommandText(text string) bool {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return false
+	}
+	name := fields[0]
+	if len(name) < 2 || name[0] != '/' {
+		return false
+	}
+	for _, r := range name[1:] {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+			r == '-', r == '_', r == '.', r == ':':
+		default:
+			return false
+		}
+	}
 	return true
 }
 

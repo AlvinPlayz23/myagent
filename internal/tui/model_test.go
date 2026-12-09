@@ -3,6 +3,8 @@ package tui
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -692,6 +694,77 @@ func TestTypingSlashOpensCommandPicker(t *testing.T) {
 	}
 	if !m.picker.active || len(m.picker.matched) != len(commandItems) {
 		t.Fatalf("picker = active %v, matches %d; want all commands", m.picker.active, len(m.picker.matched))
+	}
+}
+
+func TestPastingMentionTextDoesNotOpenFilePicker(t *testing.T) {
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "model.go"), []byte("package x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := newModel(nil, nil, nil, newTheme(), newMDRenderer(), "model", cwd)
+	m.onResize(80, 20)
+
+	m.Update(tea.PasteMsg{Content: "int x; // see @model.go"})
+	if m.files.active {
+		t.Fatalf("file picker opened for pasted text: %#v", m.files.matched)
+	}
+}
+
+func TestPastedSlashTextDoesNotOpenCommandPicker(t *testing.T) {
+	m := newModel(nil, nil, nil, newTheme(), newMDRenderer(), "model", "")
+	m.onResize(80, 20)
+
+	m.Update(tea.PasteMsg{Content: "/model"})
+	if m.picker.active {
+		t.Fatalf("command picker opened for pasted text: %#v", m.picker.matched)
+	}
+}
+
+func TestPastedCProgramSubmitsWithoutMentionErrors(t *testing.T) {
+	q := newMsgQueue()
+	m := newModel(nil, nil, q, newTheme(), newMDRenderer(), "model", "")
+	m.working = true
+	text := "/**\n * @param x the input\n */\nint main(void) { return 0; }"
+	m.input.SetValue(text)
+
+	m.submit(submitFollowUp)
+	if m.statusMsg != "" {
+		t.Fatalf("status = %q, want the prompt to submit cleanly", m.statusMsg)
+	}
+	if len(m.queuedFollowUps) != 1 {
+		t.Fatalf("queued follow-ups = %#v", m.queuedFollowUps)
+	}
+	if got := m.queuedFollowUps[0].message.Content[0].Text; got != text {
+		t.Fatalf("submitted prompt = %q, want %q", got, text)
+	}
+}
+
+func TestPastedTextStartingWithSlashIsSentAsPrompt(t *testing.T) {
+	q := newMsgQueue()
+	m := newModel(nil, nil, q, newTheme(), newMDRenderer(), "model", "")
+	m.working = true
+
+	for _, text := range []string{"/* comment */\nint x;", "// just a note", "/tmp/foo is missing", "/ "} {
+		m.input.SetValue(text)
+		m.submit(submitFollowUp)
+		if m.statusMsg != "" {
+			t.Fatalf("status for %q = %q, want no error", text, m.statusMsg)
+		}
+	}
+	if len(m.queuedFollowUps) != 4 {
+		t.Fatalf("queued follow-ups = %d, want 4", len(m.queuedFollowUps))
+	}
+}
+
+func TestUnknownTypedSlashCommandStillReportsError(t *testing.T) {
+	m := newModel(nil, nil, newMsgQueue(), newTheme(), newMDRenderer(), "model", "")
+	m.working = true
+	m.input.SetValue("/nope")
+
+	m.submit(submitFollowUp)
+	if !strings.Contains(m.statusMsg, "unknown command") {
+		t.Fatalf("status = %q, want an unknown-command error", m.statusMsg)
 	}
 }
 

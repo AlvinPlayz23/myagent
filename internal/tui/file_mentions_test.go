@@ -111,6 +111,52 @@ func TestExpandPromptContentRecognizesJFIFAsJPEG(t *testing.T) {
 	}
 }
 
+func TestExpandPromptContentLeavesNonFileMentionsAsText(t *testing.T) {
+	cwd := t.TempDir()
+	text := "/**\n * @param value the input\n * @return the result\n */\nNSString *greeting = @\"hello\";\nint main(void) { return 0; }"
+
+	content, err := expandPromptContent(text, cwd)
+	if err != nil {
+		t.Fatalf("expandPromptContent: %v", err)
+	}
+	if len(content) != 1 || content[0].Type != types.ContentText || content[0].Text != text {
+		t.Fatalf("content = %#v, want the prompt unchanged", content)
+	}
+}
+
+func TestExpandPromptContentSkipsUnknownMentionButAttachesRealFile(t *testing.T) {
+	cwd := t.TempDir()
+	if err := os.WriteFile(filepath.Join(cwd, "notes.txt"), []byte("attached content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := expandFileMentions("see @notes.txt and @param", cwd)
+	if err != nil {
+		t.Fatalf("expandFileMentions: %v", err)
+	}
+	if !strings.Contains(got, "attached content") {
+		t.Fatalf("expanded prompt = %q, want the real file content", got)
+	}
+	if !strings.Contains(got, "@param") {
+		t.Fatalf("expanded prompt = %q, want the unknown mention preserved as text", got)
+	}
+}
+
+func TestExpandPromptContentSkipsDirectoryMentions(t *testing.T) {
+	cwd := t.TempDir()
+	if err := os.Mkdir(filepath.Join(cwd, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := expandFileMentions("what is in @src?", cwd)
+	if err != nil {
+		t.Fatalf("expandFileMentions: %v", err)
+	}
+	if got != "what is in @src?" {
+		t.Fatalf("expanded prompt = %q, want the prompt unchanged", got)
+	}
+}
+
 func TestDiscoverFilesHonorsGitignore(t *testing.T) {
 	cwd := t.TempDir()
 	if err := os.WriteFile(filepath.Join(cwd, ".gitignore"), []byte("desktop/\n*.exe\nprivate.txt\n"), 0o644); err != nil {

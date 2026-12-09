@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -496,8 +497,13 @@ func (m *model) KitFooter() KitFooter {
 		}
 	}
 	if f.File == "" {
-		if mentions := mentionedPaths(m.input.Value()); len(mentions) > 0 {
-			f.File = mentions[0]
+		// Only real files become the context chip; pasted code can contain
+		// "@param"-style fragments that are not mentions at all.
+		for _, mention := range mentionedPaths(m.input.Value()) {
+			if _, err := os.Lstat(filepath.Join(m.cwd, filepath.FromSlash(mention))); err == nil {
+				f.File = mention
+				break
+			}
 		}
 	}
 	return f

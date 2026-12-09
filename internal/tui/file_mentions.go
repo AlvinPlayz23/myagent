@@ -257,9 +257,6 @@ func expandPromptContent(text, cwd string) ([]types.ContentBlock, error) {
 	if len(mentions) == 0 {
 		return []types.ContentBlock{types.TextBlock(text)}, nil
 	}
-	if len(mentions) > maxMentionFiles {
-		return nil, fmt.Errorf("at most %d file mentions are allowed per message", maxMentionFiles)
-	}
 
 	// Abs alone is insufficient here: an in-project symlink can point outside
 	// cwd. Canonicalize cwd and every mentioned file before checking containment
@@ -275,8 +272,16 @@ func expandPromptContent(text, cwd string) ([]types.ContentBlock, error) {
 
 	var context strings.Builder
 	var imageBlocks []types.ContentBlock
+	expanded := 0
 	for _, mention := range mentions {
 		path := filepath.Join(cwd, filepath.FromSlash(mention))
+		// Mentions that do not name an existing path are ordinary prose, not
+		// attachments. Pasted source code is full of @param, @Override, @"..."
+		// and other fragments that must survive submission untouched instead of
+		// failing the whole prompt with a file-read error.
+		if _, err := os.Lstat(path); err != nil {
+			continue
+		}
 		cleanPath, err := filepath.Abs(path)
 		if err != nil {
 			return nil, fmt.Errorf("file mention %q is outside the working directory", mention)
@@ -289,9 +294,15 @@ func expandPromptContent(text, cwd string) ([]types.ContentBlock, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read mentioned file %q: %w", mention, err)
 		}
+		// Directories are mentioned conversationally ("what is in @src?"); they
+		// cannot be attached as context, so leave the text alone.
 		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("mentioned path %q is not a regular file", mention)
+			continue
 		}
+		if expanded >= maxMentionFiles {
+			return nil, fmt.Errorf("at most %d file mentions are allowed per message", maxMentionFiles)
+		}
+		expanded++
 		if isImagePath(cleanPath) {
 			block, err := images.Load(cleanPath)
 			if err != nil {
