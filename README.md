@@ -154,6 +154,7 @@ touching the prompt; type to filter, then use **Enter** to run a command.
 | `/providers`         | Add API keys for compatible catalog providers |
 | `/customize`         | Choose the default text or animated orb startup style |
 | `/tools`             | Enable or disable tools the model can call             |
+| `/skills`            | List discovered skills and where they load from        |
 | `/paste`             | Attach an image from the clipboard (fallback for Alt+V / Ctrl+V) |
 | `/compact`           | Force context compaction when a safe boundary exists    |
 | `/clear`             | Clear the visible transcript; retain conversation context |
@@ -198,6 +199,61 @@ root. An existing `AGENTS.md` is used as the base and corrected rather than
 overwritten, and rules already written for other agents (`.cursorrules`,
 `.github/copilot-instructions.md`, `CLAUDE.md`, …) are folded in. Because it is
 an ordinary turn, **Esc** aborts it and the result is part of the session.
+
+### Skills
+
+myagent supports [Agent Skills](https://agentskills.io): folders containing a
+`SKILL.md` file with frontmatter metadata and instructions. Skills carry
+procedural knowledge that the agent loads only when a task needs it.
+
+```
+.agents/skills/
+└── ui-review/
+    ├── SKILL.md          # required: metadata + instructions
+    ├── references/       # optional: documentation read on demand
+    └── scripts/          # optional: executable helpers
+```
+
+`SKILL.md` starts with YAML frontmatter:
+
+```markdown
+---
+name: ui-review
+description: Review a screen for accessibility and layout problems.
+---
+
+# UI review
+
+Steps the agent should follow…
+```
+
+`name` is lowercase letters, digits, and hyphens (at most 64 characters) and
+falls back to the folder name. A skill without a description is ignored.
+
+Skills are discovered from three locations, in precedence order:
+
+1. `<cwd>/.agents/skills/` — project skills
+2. `$MYAGENT_DIR/skills/` — this machine's skills (`~/.myagent/skills` by default)
+3. `~/.agents/skills/` — skills shared with other Agent Skills clients
+
+The first skill with a given name wins.
+
+In the composer, type `$` to open the skill menu, keep typing to filter by name
+or description, and press **Enter** or **Tab** to insert `$name`. You can mix a
+skill with ordinary instructions (`$ui-review the settings page`); the agent
+receives the full `SKILL.md` with that message. **Esc** dismisses the menu.
+
+Discovery is progressive: the system prompt lists only each skill's name,
+description, and root folder. Instructions enter the conversation when you
+activate `$name`, and bundled `references/` or `scripts/` are read only if the
+skill asks for them. Relative paths inside a skill resolve against its own
+folder, and `$` tokens that do not name an installed skill (shell variables
+such as `$HOME`, or `${{ … }}` in pasted YAML) are left as ordinary text. A
+single message may activate up to four skills, and each `SKILL.md` is limited
+to 256 KB.
+
+Use `/skills` to list what was discovered, including which folder each skill
+came from.
 
 ## Usage
 

@@ -487,7 +487,7 @@ func (m *model) KitTodos() []KitTodo { return nil }
 // KitFooter reports the composer status row: busy state, cwd, and the active
 // file-context chip (the mention being picked, else the first mention).
 func (m *model) KitFooter() KitFooter {
-	f := KitFooter{Busy: m.working, Cwd: m.cwd, Hint: "ctrl+p commands"}
+	f := KitFooter{Busy: m.working, Cwd: m.cwd, Hint: "ctrl+p commands · $ skills"}
 	if m.KitShowWelcome() {
 		f.Cwd = ""
 	}

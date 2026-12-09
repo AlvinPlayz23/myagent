@@ -22,6 +22,7 @@ import (
 	modelcatalog "github.com/AlvinPlayz23/myagent/internal/models"
 	"github.com/AlvinPlayz23/myagent/internal/plugin"
 	"github.com/AlvinPlayz23/myagent/internal/session"
+	"github.com/AlvinPlayz23/myagent/internal/skills"
 	"github.com/AlvinPlayz23/myagent/internal/tools"
 	"github.com/AlvinPlayz23/myagent/internal/types"
 )
@@ -627,6 +628,7 @@ type model struct {
 	viewport        streamViewport
 	input           textarea.Model
 	picker          commandPicker
+	skills          skillPicker
 	files           filePicker
 	sessions        sessionPicker
 	models          modelPicker
@@ -948,6 +950,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Pasted text is content, not a picker query. Pasted code containing
 		// "@param" or a line starting with "/*" must not open the mention or
 		// command menus; only typed keys drive them (via onKey/syncPickers).
+		m.skills.close()
 		m.files.close()
 		if m.picker.pinned {
 			m.picker.sync(m.input.Value())
@@ -1216,6 +1219,9 @@ func (m *model) queuedFollowUpHeight() int {
 func (m *model) panelHeight() int {
 	available := m.height - m.fixedHeight() - 1
 	desired := m.picker.height()
+	if m.skills.active {
+		desired = m.skills.height()
+	}
 	if m.files.active {
 		desired = m.files.height()
 	}
@@ -1482,6 +1488,22 @@ func (m *model) onKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.skills.active {
+		switch ks {
+		case "up":
+			m.skills.move(-1)
+			return m, nil
+		case "down":
+			m.skills.move(1)
+			return m, nil
+		case "tab", "enter":
+			return m.acceptSkillPicker()
+		case "esc":
+			m.skills.dismiss(m.input.Value())
+			m.updateLayout()
+			return m, nil
+		}
+	}
 	if m.files.active {
 		switch ks {
 		case "up":
@@ -1636,11 +1658,30 @@ func (m *model) onKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 func (m *model) syncPickers() {
 	m.picker.sync(m.input.Value())
-	if !m.picker.active {
-		m.files.sync(m.input.Value(), m.cwd)
-	} else {
+	if m.picker.active {
+		m.skills.close()
 		m.files.close()
+		return
 	}
+	m.skills.sync(m.input.Value(), m.cwd)
+	if m.skills.active {
+		m.files.close()
+		return
+	}
+	m.files.sync(m.input.Value(), m.cwd)
+}
+
+func (m *model) acceptSkillPicker() (tea.Model, tea.Cmd) {
+	skill, ok := m.skills.selected()
+	if !ok {
+		return m, nil
+	}
+	value := m.input.Value()
+	value = value[:m.skills.start] + "$" + skill.Name + " " + value[m.skills.end:]
+	m.input.SetValue(value)
+	m.skills.dismiss(value)
+	m.updateLayout()
+	return m, nil
 }
 
 func (m *model) acceptFilePicker() (tea.Model, tea.Cmd) {
@@ -1660,6 +1701,7 @@ func (m *model) acceptFilePicker() (tea.Model, tea.Cmd) {
 // draft is left untouched, and accept/cancel reuse the slash menu paths.
 func (m *model) openCommandPalette() (tea.Model, tea.Cmd) {
 	m.picker.openAll()
+	m.skills.close()
 	m.files.close()
 	m.updateLayout()
 	return m, nil
@@ -1761,6 +1803,8 @@ func (m *model) scrollPicker(delta int) {
 		m.exportPick.move(delta)
 	case m.files.active:
 		m.files.move(delta)
+	case m.skills.active:
+		m.skills.move(delta)
 	case m.picker.active:
 		m.picker.move(delta)
 	default:
@@ -1921,6 +1965,12 @@ func (m *model) confirmInlineRow(item int) (tea.Model, tea.Cmd) {
 		}
 		m.files.sel = item
 		return m, nil
+	case m.skills.active:
+		if m.skills.sel == item {
+			return m.acceptSkillPicker()
+		}
+		m.skills.sel = item
+		return m, nil
 	case m.picker.active:
 		if m.picker.sel == item {
 			return m.acceptCommandPicker(true)
@@ -2048,6 +2098,7 @@ func (m *model) submit(mode submissionMode) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.picker.close()
+	m.skills.close()
 	m.files.close()
 	m.updateLayout()
 	if isSlashCommandText(text) {
@@ -2057,7 +2108,7 @@ func (m *model) submit(mode submissionMode) (tea.Model, tea.Cmd) {
 		m.updateLayout()
 		return m.runCommand(text)
 	}
-	content, err := expandPromptContent(text, m.cwd)
+	content, err := m.promptContent(text)
 	if err != nil {
 		m.statusMsg = err.Error()
 		return m, nil
@@ -2102,6 +2153,17 @@ func (m *model) submit(mode submissionMode) (tea.Model, tea.Cmd) {
 
 	// Idle: show the user's prompt, then start a fresh run.
 	return m.startRun(display, um)
+}
+
+// promptContent expands @ file mentions and then activates every known $skill
+// mention. File expansion runs first so skill instructions are never scanned
+// for @ paths of their own.
+func (m *model) promptContent(text string) ([]types.ContentBlock, error) {
+	content, err := expandPromptContent(text, m.cwd)
+	if err != nil {
+		return nil, err
+	}
+	return skills.AppendTo(content, text, m.cwd)
 }
 
 // startRun begins a fresh agent run while idle. display is echoed into the
@@ -2259,6 +2321,8 @@ func (m *model) runCommand(text string) (tea.Model, tea.Cmd) {
 		m.updateLayout()
 	case commandTools:
 		m.openToolsPicker()
+	case commandSkills:
+		m.showSkills()
 	case commandCompact:
 		runCtx, cancel := context.WithCancel(m.ctx)
 		m.cancel = cancel
@@ -3720,6 +3784,9 @@ func (m *model) renderPanel() string {
 	if m.providers.active {
 		return m.renderProviderPicker()
 	}
+	if m.skills.active {
+		return m.renderSkillPicker()
+	}
 	if m.files.active {
 		return m.renderFilePicker()
 	}
@@ -3789,6 +3856,42 @@ func (m *model) renderFilePicker() string {
 		line := marker + path
 		if len(m.files.matched) > count && i == end-1 {
 			line = padBetween(line, fmt.Sprintf("%d/%d", m.files.sel+1, len(m.files.matched)), m.width)
+		}
+		lines = append(lines, style.MaxWidth(max(1, m.width)).Render(line))
+		m.inlineRowItems = append(m.inlineRowItems, i)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// renderSkillPicker draws the inline $ skill menu. Each row names the skill and
+// shows enough of its description to choose without opening SKILL.md.
+func (m *model) renderSkillPicker() string {
+	count := m.panelHeight()
+	if count == 0 {
+		return ""
+	}
+	start, end := m.skills.visibleRange(count)
+	lines := []string{m.th.cmdPickerSel.MaxWidth(max(1, m.width)).Render("Skills — ↑/↓ select, enter or tab insert, esc cancel")}
+	m.inlineRowItems = append(m.inlineRowItems, -1)
+	count = min(count-1, end-start)
+	if count <= 0 {
+		return strings.Join(lines, "\n")
+	}
+	start, end = m.skills.visibleRange(count)
+	for i := start; i < end; i++ {
+		skill := m.skills.items[m.skills.matched[i]]
+		marker, style := "  ", m.th.cmdPickerItem
+		if i == m.skills.sel {
+			marker, style = "› ", m.th.cmdPickerSel
+		} else if m.hoverKind == hoverInline && m.hoverIdx == len(lines) {
+			style = m.th.rowHover
+		}
+		line := marker + "$" + skill.Name
+		if skill.Description != "" {
+			line += "  " + strings.Join(strings.Fields(skill.Description), " ")
+		}
+		if len(m.skills.matched) > count && i == end-1 {
+			line = padBetween(line, fmt.Sprintf("%d/%d", m.skills.sel+1, len(m.skills.matched)), m.width)
 		}
 		lines = append(lines, style.MaxWidth(max(1, m.width)).Render(line))
 		m.inlineRowItems = append(m.inlineRowItems, i)

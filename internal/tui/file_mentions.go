@@ -252,6 +252,8 @@ func expandFileMentions(text, cwd string) (string, error) {
 
 // expandPromptContent appends text-file context and emits mentioned images as
 // image blocks. The visible prompt itself remains the first text block.
+// Mentions that do not name an existing regular file are left as plain text so
+// pasted code containing @param, @Override, or @"..." still submits normally.
 func expandPromptContent(text, cwd string) ([]types.ContentBlock, error) {
 	mentions := mentionedPaths(text)
 	if len(mentions) == 0 {
