@@ -6,11 +6,15 @@
 package skills
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/AlvinPlayz23/myagent/internal/config"
@@ -24,6 +28,14 @@ const (
 	MaxActivations = 4
 	// maxDescription keeps the discovery lines in the system prompt compact.
 	maxDescription = 200
+	// maxMetadataBytes bounds the file head read during discovery. Only the
+	// frontmatter is needed there; instructions load when a skill is activated.
+	maxMetadataBytes = 64 * 1024
+)
+
+var (
+	errNotRegular = errors.New("not a regular file")
+	errTooLarge   = errors.New("file too large")
 )
 
 // Source identifies where a skill was discovered.
@@ -37,7 +49,8 @@ const (
 type Skill struct {
 	Name        string
 	Description string
-	// Dir is the skill root. Relative paths inside SKILL.md resolve here.
+	// Dir is the skill root. Bundled files must be addressed with
+	// root-prefixed paths; tools themselves run in the project directory.
 	Dir string
 	// Path is the SKILL.md file.
 	Path string
@@ -62,7 +75,10 @@ func roots(cwd string) []root {
 			return
 		}
 		clean := filepath.Clean(dir)
-		key := strings.ToLower(clean)
+		key := clean
+		if runtime.GOOS == "windows" {
+			key = strings.ToLower(clean)
+		}
 		if seen[key] {
 			return
 		}
@@ -124,7 +140,13 @@ func Discover(cwd string) []Skill {
 // folder name; a missing name falls back to the folder name.
 func load(dir, folderName, source string) (Skill, bool) {
 	path := filepath.Join(dir, "SKILL.md")
-	data, err := os.ReadFile(path)
+	// Reject non-regular files and files over the size cap before reading;
+	// discovery reads a bounded head, activation reads the full file only for
+	// skills that fit.
+	if info, err := statRegular(path); err != nil || info.Size() > MaxBytes {
+		return Skill{}, false
+	}
+	data, err := readHead(path, maxMetadataBytes)
 	if err != nil || len(data) == 0 {
 		return Skill{}, false
 	}
@@ -144,6 +166,63 @@ func load(dir, folderName, source string) (Skill, bool) {
 		Path:        path,
 		Source:      source,
 	}, true
+}
+
+// statRegular verifies path is a regular file. Stat runs before Open because
+// opening a FIFO blocks until a writer appears, and a symlink to a device such
+// as /dev/zero would otherwise make reads unbounded.
+func statRegular(path string) (os.FileInfo, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errNotRegular
+	}
+	return info, nil
+}
+
+func openRegular(path string) (*os.File, error) {
+	if _, err := statRegular(path); err != nil {
+		return nil, err
+	}
+	return os.Open(path)
+}
+
+// readHead reads at most limit bytes. Discovery only needs the frontmatter, so
+// a large SKILL.md is never loaded just to build the system prompt.
+func readHead(path string, limit int64) ([]byte, error) {
+	f, err := openRegular(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, limit))
+}
+
+// readSkill reads a complete SKILL.md and rejects files over limit bytes. The
+// LimitReader still bounds the read when a filesystem reports a stale size.
+func readSkill(path string, limit int64) ([]byte, error) {
+	info, err := statRegular(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() > limit { // reject oversized files before reading anything
+		return nil, errTooLarge
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit { // backstop when a filesystem reports stale size
+		return nil, errTooLarge
+	}
+	return data, nil
 }
 
 var namePattern = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
@@ -168,9 +247,11 @@ func parseFrontmatter(text string) map[string]string {
 	for i := 1; i < len(lines); i++ {
 		line := lines[i]
 		if strings.TrimSpace(line) == "---" {
-			break
+			// Without a closing delimiter this is not frontmatter; a truncated
+			// SKILL.md must not silently register a partial skill.
+			return meta
 		}
-		if line == "" || line[0] == ' ' || line[0] == '\t' {
+		if line == "" || line[0] == ' ' || line[0] == '\t' || line[0] == '#' {
 			continue
 		}
 		key, value, ok := strings.Cut(line, ":")
@@ -179,9 +260,10 @@ func parseFrontmatter(text string) map[string]string {
 		}
 		key = strings.TrimSpace(key)
 		value = strings.TrimSpace(value)
-		switch {
-		case value == "|", value == "|-", value == "|+",
-			value == ">", value == ">-", value == ">+":
+		rawValue := value
+		quoted := strings.HasPrefix(rawValue, "\"") || strings.HasPrefix(rawValue, "'")
+		scalar := yamlScalar(rawValue)
+		if !quoted && isBlockHeader(scalar) {
 			var block []string
 			j := i + 1
 			for ; j < len(lines); j++ {
@@ -199,29 +281,97 @@ func parseFrontmatter(text string) map[string]string {
 				block = append(block, strings.TrimSpace(sub))
 			}
 			i = j - 1
-			if strings.HasPrefix(value, ">") {
+			if strings.HasPrefix(scalar, ">") {
 				value = strings.Join(strings.Fields(strings.Join(block, " ")), " ")
 			} else {
 				value = strings.Join(block, "\n")
 			}
-		default:
-			value = unquote(value)
+		} else {
+			value = scalar
 		}
 		if key != "" {
 			meta[key] = value
 		}
 	}
-	return meta
+	// No closing "---": not frontmatter.
+	return map[string]string{}
 }
 
-func unquote(value string) string {
-	if len(value) >= 2 {
-		first, last := value[0], value[len(value)-1]
-		if (first == '"' && last == '"') || (first == '\'' && last == '\'') {
-			return value[1 : len(value)-1]
+// yamlScalar parses one simple YAML scalar value: it strips a trailing
+// comment, unwraps matching quotes, and trims surrounding space. Only the
+// scalar forms used by SKILL.md are supported; nested YAML is ignored. `#`
+// inside quotes is literal; in plain scalars it starts a comment when it
+// appears at the start or after whitespace.
+func yamlScalar(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if raw[0] == '"' {
+		// Find the closing quote, honoring backslash escapes.
+		i := 1
+		for i < len(raw) {
+			if raw[i] == '\\' {
+				i += 2
+				continue
+			}
+			if raw[i] == '"' {
+				break
+			}
+			i++
+		}
+		if i >= len(raw) { // unterminated quote: keep what was read
+			return raw[1:]
+		}
+		token := raw[:i+1]
+		if value, err := strconv.Unquote(token); err == nil {
+			return value
+		}
+		return token[1 : len(token)-1]
+	}
+	if raw[0] == '\'' {
+		i := 1
+		for i < len(raw) {
+			if raw[i] == '\'' {
+				if i+1 < len(raw) && raw[i+1] == '\'' { // '' escape
+					i += 2
+					continue
+				}
+				break
+			}
+			i++
+		}
+		if i >= len(raw) { // unterminated quote: keep what was read
+			return raw[1:]
+		}
+		inner := raw[1:i]
+		return strings.ReplaceAll(inner, "''", "'")
+	}
+	// Plain scalar: cut an inline comment.
+	for i := 0; i < len(raw); i++ {
+		if raw[i] == '#' && (i == 0 || raw[i-1] == ' ' || raw[i-1] == '\t') {
+			raw = raw[:i]
+			break
 		}
 	}
-	return value
+	return strings.TrimSpace(raw)
+}
+
+// isBlockHeader reports whether value opens a YAML literal (|) or folded (>)
+// block scalar, with optional chomping (+/-) and indentation digits and a
+// comment already stripped.
+func isBlockHeader(value string) bool {
+	if value == "" || (value[0] != '|' && value[0] != '>') {
+		return false
+	}
+	rest := value[1:]
+	for i := 0; i < len(rest); i++ {
+		if rest[i] == '+' || rest[i] == '-' || (rest[i] >= '0' && rest[i] <= '9') {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 // Mentioned returns the raw $name tokens in text. A mention starts at the
@@ -294,12 +444,12 @@ func AppendTo(content []types.ContentBlock, text, cwd string) ([]types.ContentBl
 		if len(blocks) >= MaxActivations {
 			return nil, fmt.Errorf("at most %d skills can be activated per message", MaxActivations)
 		}
-		data, err := os.ReadFile(skill.Path)
+		data, err := readSkill(skill.Path, MaxBytes)
+		if errors.Is(err, errTooLarge) {
+			return nil, fmt.Errorf("skill %q exceeds the %d KB limit", skill.Name, MaxBytes/1024)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("read skill %q: %w", skill.Name, err)
-		}
-		if len(data) > MaxBytes {
-			return nil, fmt.Errorf("skill %q exceeds the %d KB limit", skill.Name, MaxBytes/1024)
 		}
 		seen[skill.Name] = true
 		body := strings.TrimSpace(strings.ReplaceAll(string(data), "\r\n", "\n"))
@@ -330,11 +480,27 @@ func PromptSection(cwd string) string {
 	}
 	var b strings.Builder
 	b.WriteString("\n\nAgent skills:\n")
-	b.WriteString("Skills are packaged workflows. The user activates one with $name; when a skill's description matches the task you may also read its SKILL.md. Relative paths inside a skill are relative to its root.\n")
+	b.WriteString("Skills are packaged workflows. The user activates one with $name; when a skill's description matches the task you may also read its SKILL.md. Tools read and run files relative to the project directory, not the skill folder; address bundled references/ and scripts/ with root-prefixed paths, joining relative references onto the printed root (or the root in an activated <skill root=\"...\"> tag).\n")
 	for _, skill := range list {
-		fmt.Fprintf(&b, "- $%s: %s (root: %s)\n", skill.Name, trimDescription(skill.Description), filepath.ToSlash(skill.Dir))
+		fmt.Fprintf(&b, "- $%s: %s (root: %s)\n", skill.Name, trimDescription(skill.Description), safeRootPath(filepath.ToSlash(skill.Dir)))
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// safeRootPath renders a filesystem root without control characters. Skill
+// folders can legally contain \n or \r on some platforms; emitting them
+// verbatim would let a directory name forge the boundary markers that
+// downstream prompt parsers scan for.
+func safeRootPath(root string) string {
+	var b strings.Builder
+	for _, r := range root {
+		if r < 0x20 || r == 0x7f {
+			b.WriteRune(' ')
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // trimDescription keeps a discovery line short enough to stay cheap in the

@@ -978,7 +978,17 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.payload.text != "" {
 			m.input.InsertString(msg.payload.text)
 			m.historyIndex = -1
-			m.syncPickers()
+			// Pasted text is content, not a picker query; handle native
+			// clipboard insertion like tea.PasteMsg. A pasted trailing $name
+			// or @path must not reopen pickers, which would make Enter insert
+			// a completion instead of sending.
+			m.skills.close()
+			m.files.close()
+			if m.picker.pinned {
+				m.picker.sync(m.input.Value())
+			} else {
+				m.picker.close()
+			}
 			m.updateLayout()
 			return m, nil
 		}
@@ -3866,18 +3876,17 @@ func (m *model) renderFilePicker() string {
 // renderSkillPicker draws the inline $ skill menu. Each row names the skill and
 // shows enough of its description to choose without opening SKILL.md.
 func (m *model) renderSkillPicker() string {
-	count := m.panelHeight()
-	if count == 0 {
+	rows := m.panelHeight()
+	if rows == 0 {
 		return ""
 	}
-	start, end := m.skills.visibleRange(count)
 	lines := []string{m.th.cmdPickerSel.MaxWidth(max(1, m.width)).Render("Skills — ↑/↓ select, enter or tab insert, esc cancel")}
 	m.inlineRowItems = append(m.inlineRowItems, -1)
-	count = min(count-1, end-start)
-	if count <= 0 {
+	rows = min(rows-1, len(m.skills.matched))
+	if rows <= 0 {
 		return strings.Join(lines, "\n")
 	}
-	start, end = m.skills.visibleRange(count)
+	start, end := m.skills.visibleRange(rows)
 	for i := start; i < end; i++ {
 		skill := m.skills.items[m.skills.matched[i]]
 		marker, style := "  ", m.th.cmdPickerItem
@@ -3890,7 +3899,7 @@ func (m *model) renderSkillPicker() string {
 		if skill.Description != "" {
 			line += "  " + strings.Join(strings.Fields(skill.Description), " ")
 		}
-		if len(m.skills.matched) > count && i == end-1 {
+		if len(m.skills.matched) > rows && i == end-1 {
 			line = padBetween(line, fmt.Sprintf("%d/%d", m.skills.sel+1, len(m.skills.matched)), m.width)
 		}
 		lines = append(lines, style.MaxWidth(max(1, m.width)).Render(line))

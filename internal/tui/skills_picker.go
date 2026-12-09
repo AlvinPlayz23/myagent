@@ -20,10 +20,13 @@ type skillPicker struct {
 	dismissedText string
 	loadedFor     string
 	loaded        bool
+	// opened marks one menu session. Closing clears it, so the next $ rescans
+	// the skill folders; while typing, discovery stays cached.
+	opened bool
 }
 
-// sync refreshes the picker from the composer text. Discovery is cached per
-// working directory so typing does not rescan the skill folders per keystroke.
+// sync refreshes the picker from the composer text. Discovery is cached while
+// typing; reopening the menu rescans the skill folders.
 func (p *skillPicker) sync(text, cwd string) {
 	start, end, query, ok := activeSkillMention(text)
 	if !ok || text == p.dismissedText {
@@ -33,10 +36,11 @@ func (p *skillPicker) sync(text, cwd string) {
 		p.close()
 		return
 	}
-	if !p.loaded || p.loadedFor != cwd {
+	if !p.opened || !p.loaded || p.loadedFor != cwd {
 		p.items = skills.Discover(cwd)
 		p.loaded = true
 		p.loadedFor = cwd
+		p.opened = true
 	}
 	p.dismissedText = ""
 	p.start, p.end = start, end
@@ -57,6 +61,7 @@ func (p *skillPicker) sync(text, cwd string) {
 
 func (p *skillPicker) close() {
 	p.active = false
+	p.opened = false
 	p.matched = p.matched[:0]
 	p.sel = 0
 }
@@ -83,7 +88,8 @@ func (p *skillPicker) height() int {
 	if !p.active {
 		return 0
 	}
-	return min(skillPickerMaxVisible, len(p.matched))
+	// +1 for the instruction heading row rendered above the choices.
+	return 1 + min(skillPickerMaxVisible, len(p.matched))
 }
 
 func (p *skillPicker) visibleRange(count int) (int, int) {

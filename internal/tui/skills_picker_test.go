@@ -199,3 +199,86 @@ func TestShowSkillsListsSources(t *testing.T) {
 		t.Fatalf("/skills output missing source: %q", rendered)
 	}
 }
+
+func TestSkillPickerHeightIncludesHeading(t *testing.T) {
+	cwd := tuiSkillEnv(t)
+	writeTestSkill(t, cwd, "alpha", "first skill", "alpha body")
+
+	m := newPanelModel()
+	m.cwd = cwd
+	m.width, m.height = 80, 24
+	m.input.SetValue("$al")
+	m.syncPickers()
+	if !m.skills.active || len(m.skills.matched) != 1 {
+		t.Fatalf("picker = active %v, matched %d", m.skills.active, len(m.skills.matched))
+	}
+	if got := m.skills.height(); got != 2 { // heading + one choice
+		t.Fatalf("height = %d, want 2", got)
+	}
+	view := m.renderSkillPicker()
+	if !strings.Contains(view, "Skills") {
+		t.Fatalf("rendered picker missing heading: %q", view)
+	}
+	if !strings.Contains(view, "$alpha") {
+		t.Fatalf("rendered picker missing the only match: %q", view)
+	}
+}
+
+func TestSkillPickerRefreshesWhenReopened(t *testing.T) {
+	cwd := tuiSkillEnv(t)
+	writeTestSkill(t, cwd, "alpha", "first skill", "alpha body")
+
+	m := newPanelModel()
+	m.cwd = cwd
+	m.input.SetValue("$")
+	m.syncPickers()
+	if len(m.skills.matched) != 1 {
+		t.Fatalf("initial matched = %d", len(m.skills.matched))
+	}
+	m.skills.dismiss(m.input.Value()) // esc
+
+	writeTestSkill(t, cwd, "beta", "second skill", "beta body")
+
+	m.input.SetValue("hello") // close any mention; clears dismissed state
+	m.syncPickers()
+	m.input.SetValue("$")
+	m.syncPickers()
+	if len(m.skills.matched) != 2 {
+		t.Fatalf("matched after reopening = %d, want 2", len(m.skills.matched))
+	}
+}
+
+func TestSkillPickerKeepsCacheWhileTyping(t *testing.T) {
+	cwd := tuiSkillEnv(t)
+	writeTestSkill(t, cwd, "alpha", "first skill", "alpha body")
+
+	m := newPanelModel()
+	m.cwd = cwd
+	m.input.SetValue("$")
+	m.syncPickers()
+	writeTestSkill(t, cwd, "beta", "second skill", "beta body")
+	m.input.SetValue("$a")
+	m.syncPickers()
+	if len(m.skills.items) != 1 {
+		t.Fatalf("items rescanned while typing: %d", len(m.skills.items))
+	}
+}
+
+func TestClipboardPasteDoesNotOpenSkillPicker(t *testing.T) {
+	cwd := tuiSkillEnv(t)
+	writeTestSkill(t, cwd, "alpha", "first skill", "alpha body")
+
+	m := newPanelModel()
+	m.cwd = cwd
+	m.input.SetValue("")
+	m.Update(clipboardResultMsg{payload: clipboardPayload{text: "$alpha"}})
+	if m.skills.active {
+		t.Fatal("pasted $name opened the skill picker")
+	}
+	if m.files.active {
+		t.Fatal("pasted text opened the file picker")
+	}
+	if got := m.input.Value(); got != "$alpha" {
+		t.Fatalf("pasted input = %q", got)
+	}
+}

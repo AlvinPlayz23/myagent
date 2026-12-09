@@ -246,8 +246,10 @@ receives the full `SKILL.md` with that message. **Esc** dismisses the menu.
 Discovery is progressive: the system prompt lists only each skill's name,
 description, and root folder. Instructions enter the conversation when you
 activate `$name`, and bundled `references/` or `scripts/` are read only if the
-skill asks for them. Relative paths inside a skill resolve against its own
-folder, and `$` tokens that do not name an installed skill (shell variables
+skill asks for them. Relative paths are not rewritten: bundled `references/`
+and `scripts/` must be addressed relative to the skill's `root` (shown in the
+prompt and in an activated skill's `root` tag), not relative to the project
+directory, and `$` tokens that do not name an installed skill (shell variables
 such as `$HOME`, or `${{ … }}` in pasted YAML) are left as ordinary text. A
 single message may activate up to four skills, and each `SKILL.md` is limited
 to 256 KB.
