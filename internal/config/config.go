@@ -81,8 +81,12 @@ type Config struct {
 	ConfigVersion int          `json:"config_version"`
 	Retry         *RetryConfig `json:"retry,omitempty"`
 	WelcomeStyle  string       `json:"welcomeStyle,omitempty"`
-	PromptStyle   string       `json:"promptStyle,omitempty"`
-	Theme         string       `json:"theme,omitempty"`
+	// ComposerPlace is where the composer sits on the empty-session screen:
+	// "center" rides with the startup art, "bottom" pins it above the status
+	// line. Empty/unknown means centered.
+	ComposerPlace string `json:"composerPlace,omitempty"`
+	PromptStyle   string `json:"promptStyle,omitempty"`
+	Theme         string `json:"theme,omitempty"`
 	// ToolDisplay selects how consecutive tool calls appear in the transcript.
 	// Empty (or any unknown value) means grouped; "separate" shows every call.
 	ToolDisplay string `json:"toolDisplay,omitempty"`

@@ -30,15 +30,16 @@ const serveVersion = "0.1.0"
 func runServe(argv []string) error {
 	fs := flag.NewFlagSet("myagent serve", flag.ContinueOnError)
 	var (
-		host         string
-		port         int
-		token        string
-		providerFlag string
-		modelFlag    string
-		baseURLFlag  string
-		effortFlag   string
-		profileFlag  string
-		noPlugins    bool
+		host           string
+		port           int
+		token          string
+		providerFlag   string
+		modelFlag      string
+		baseURLFlag    string
+		effortFlag     string
+		profileFlag    string
+		noPlugins      bool
+		noProjectHooks bool
 	)
 	fs.StringVar(&host, "host", "127.0.0.1", "listen address")
 	fs.IntVar(&port, "port", 8765, "listen port")
@@ -49,6 +50,7 @@ func runServe(argv []string) error {
 	fs.StringVar(&effortFlag, "effort", "", "default reasoning effort: "+llm.EffortList())
 	fs.StringVar(&profileFlag, "profile", "", "default plugin profile for new sessions")
 	fs.BoolVar(&noPlugins, "no-plugins", false, "disable all plugins")
+	fs.BoolVar(&noProjectHooks, "no-project-hooks", false, "ignore hooks declared in ./.myagent/plugins.json")
 	if err := fs.Parse(argv); err != nil {
 		return err
 	}
@@ -117,7 +119,16 @@ func runServe(argv []string) error {
 		fmt.Printf("token: %s\n", token)
 	}
 
-	bundle0 := plugin.Load(cwd, noPlugins)
+	bundle0 := plugin.LoadWithOptions(cwd, plugin.LoadOptions{NoPlugins: noPlugins, NoProjectHooks: noProjectHooks})
+	projectHooks := 0
+	for _, h := range bundle0.Hooks {
+		if h.Scope == "project" {
+			projectHooks++
+		}
+	}
+	if projectHooks > 0 {
+		fmt.Printf("plugin warning: %d project hook(s) from %s will run (use --no-project-hooks to skip)\n", projectHooks, plugin.ProjectPath(cwd))
+	}
 	if bundle0.Summary() != "Loaded plugins: none" {
 		fmt.Println(bundle0.Summary())
 	}
@@ -156,6 +167,7 @@ func runServe(argv []string) error {
 		CompactionSettings:   compaction.DefaultSettings,
 		DefaultEffort:        effort,
 		NoPlugins:            noPlugins,
+		NoProjectHooks:       noProjectHooks,
 		DefaultProfile:       profileFlag,
 		DefaultDisabledTools: cfg.DisabledTools,
 		WebSearch:            webSearch,

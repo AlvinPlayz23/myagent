@@ -31,6 +31,32 @@ const (
 	maxInstructions  = 4000
 )
 
+// Hook events (PLUGINS.md §Hooks). One hook entry subscribes to exactly one
+// event. tool.* hooks can change what happens; session.* hooks observe it.
+const (
+	HookToolBefore   = "tool.before"
+	HookToolAfter    = "tool.after"
+	HookSessionStart = "session.start"
+	HookPromptSubmit = "prompt.submit"
+	HookSessionEnd   = "session.end"
+)
+
+// HookEvents lists the supported events in documentation order.
+var HookEvents = []string{
+	HookToolBefore, HookToolAfter, HookSessionStart, HookPromptSubmit, HookSessionEnd,
+}
+
+// Hook protocol limits (§Hooks). Hook timeouts are deliberately shorter than
+// tool timeouts: a hook sits in front of every tool call.
+const (
+	defaultHookTimeoutMs = 5000
+	minHookTimeoutMs     = 100
+	maxHookTimeoutMs     = 30000
+	// maxHookReason bounds the text copied from a hook's stdout/stderr into a
+	// tool error so a chatty hook cannot flood the transcript.
+	maxHookReason = 500
+)
+
 // Built-in tool names (internal/tools/default.go).
 var builtinTools = map[string]bool{"read": true, "write": true, "edit": true, "bash": true, "websearch": true}
 
@@ -79,12 +105,46 @@ type ProfileDef struct {
 	Effort       string   `json:"effort,omitempty"`
 }
 
+// HookDef is a single hook entry (§Hooks).
+type HookDef struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Event       string   `json:"event"`
+	Tools       []string `json:"tools,omitempty"`
+	Command     string   `json:"command"`
+	TimeoutMs   int      `json:"timeoutMs,omitempty"`
+	OnError     string   `json:"onError,omitempty"`
+	Enabled     *bool    `json:"enabled,omitempty"`
+	// Scope is where the entry came from: "global" or "project". It is set by
+	// mergeHooks and never serialized. Callers use it to surface which hooks a
+	// repository added (see `plugin list`).
+	Scope string `json:"-"`
+}
+
+// IsEnabled reports whether the hook is active (omitted means enabled).
+func (h HookDef) IsEnabled() bool { return h.Enabled == nil || *h.Enabled }
+
+// MatchesTool reports whether the hook applies to the named tool. Only tool.*
+// hooks are filtered by Tools; session events always match.
+func (h HookDef) MatchesTool(tool string) bool {
+	if !strings.HasPrefix(h.Event, "tool.") || len(h.Tools) == 0 {
+		return true
+	}
+	for _, t := range h.Tools {
+		if t == "*" || t == tool {
+			return true
+		}
+	}
+	return false
+}
+
 // File is the top-level plugins.json shape.
 type File struct {
 	Enabled  *bool        `json:"enabled,omitempty"`
 	Tools    []ToolDef    `json:"tools,omitempty"`
 	Commands []CommandDef `json:"commands,omitempty"`
 	Profiles []ProfileDef `json:"profiles,omitempty"`
+	Hooks    []HookDef    `json:"hooks,omitempty"`
 }
 
 // Bundle is the merged, validated result of loading global + project files.
@@ -94,6 +154,7 @@ type Bundle struct {
 	Tools    []ToolDef
 	Commands []CommandDef
 	Profiles []ProfileDef
+	Hooks    []HookDef
 	// Warnings lists every skipped entry / collision, in load order.
 	Warnings []string
 	// commandsByName and profilesByName index the merged lists.
@@ -106,7 +167,7 @@ func (b *Bundle) Empty() bool {
 	if b == nil {
 		return true
 	}
-	return len(b.Tools) == 0 && len(b.Commands) == 0 && len(b.Profiles) == 0
+	return len(b.Tools) == 0 && len(b.Commands) == 0 && len(b.Profiles) == 0 && len(b.Hooks) == 0
 }
 
 // Summary renders "Loaded plugins: ..." (§7).
@@ -136,7 +197,27 @@ func (b *Bundle) Summary() string {
 		}
 		parts = append(parts, fmt.Sprintf("%d profile%s (%s)", len(b.Profiles), plural(len(b.Profiles)), strings.Join(names, ", ")))
 	}
+	if len(b.Hooks) > 0 {
+		names := make([]string, 0, len(b.Hooks))
+		for _, h := range b.Hooks {
+			names = append(names, h.Name)
+		}
+		parts = append(parts, fmt.Sprintf("%d hook%s (%s)", len(b.Hooks), plural(len(b.Hooks)), strings.Join(names, ", ")))
+	}
 	return "Loaded plugins: " + strings.Join(parts, ", ")
+}
+
+// HasHookEvent reports whether any enabled hook subscribes to event.
+func (b *Bundle) HasHookEvent(event string) bool {
+	if b == nil {
+		return false
+	}
+	for _, h := range b.Hooks {
+		if h.Event == event && h.IsEnabled() {
+			return true
+		}
+	}
+	return false
 }
 
 func plural(n int) string {
@@ -188,15 +269,31 @@ func ProjectPath(cwd string) string {
 	return filepath.Join(cwd, ".myagent", "plugins.json")
 }
 
+// LoadOptions controls LoadWithOptions.
+type LoadOptions struct {
+	// NoPlugins disables plugin loading entirely (--no-plugins).
+	NoPlugins bool
+	// NoProjectHooks ignores the hooks block of ./.myagent/plugins.json while
+	// still loading project tools/commands/profiles. Project hooks run the
+	// repository's commands on the first tool call, so a checkout you do not
+	// trust should be opened with --no-project-hooks.
+	NoProjectHooks bool
+}
+
 // Load merges global + project plugins.json for cwd. Missing/unreadable
 // files are skipped, never fatal. When noPlugins is true the bundle is
 // marked Disabled and carries no definitions.
 func Load(cwd string, noPlugins bool) *Bundle {
+	return LoadWithOptions(cwd, LoadOptions{NoPlugins: noPlugins})
+}
+
+// LoadWithOptions is Load with project-hook controls (see LoadOptions).
+func LoadWithOptions(cwd string, opts LoadOptions) *Bundle {
 	b := &Bundle{
 		commandsByName: map[string]*CommandDef{},
 		profilesByName: map[string]*ProfileDef{},
 	}
-	if noPlugins {
+	if opts.NoPlugins {
 		b.Disabled = true
 		return b
 	}
@@ -227,18 +324,27 @@ func Load(cwd string, noPlugins bool) *Bundle {
 	var gTools []ToolDef
 	var gCommands []CommandDef
 	var gProfiles []ProfileDef
+	var gHooks []HookDef
 	if globalSet {
 		gTools, gCommands, gProfiles = globalFile.Tools, globalFile.Commands, globalFile.Profiles
+		gHooks = globalFile.Hooks
 	}
 	var pTools []ToolDef
 	var pCommands []CommandDef
 	var pProfiles []ProfileDef
+	var pHooks []HookDef
 	if projectSet {
 		pTools, pCommands, pProfiles = projectFile.Tools, projectFile.Commands, projectFile.Profiles
+		pHooks = projectFile.Hooks
+		if opts.NoProjectHooks && len(pHooks) > 0 {
+			b.Warnings = append(b.Warnings, "project hooks skipped: project hooks are disabled (--no-project-hooks)")
+			pHooks = nil
+		}
 	}
 	b.mergeTools(gTools, pTools)
 	b.mergeCommands(gCommands, pCommands)
 	b.mergeProfiles(gTools, pTools, gProfiles, pProfiles)
+	b.mergeHooks(gHooks, pHooks)
 	return b
 }
 
@@ -251,16 +357,18 @@ func LoadBytes(globalData, projectData []byte) *Bundle {
 	var gTools []ToolDef
 	var gCommands []CommandDef
 	var gProfiles []ProfileDef
+	var gHooks []HookDef
 	var pTools []ToolDef
 	var pCommands []CommandDef
 	var pProfiles []ProfileDef
+	var pHooks []HookDef
 	if len(globalData) > 0 {
 		if f, w := parseFile(globalData, "global"); f != nil {
 			if f.Enabled != nil && !*f.Enabled {
 				b.Disabled = true
 				return b
 			}
-			gTools, gCommands, gProfiles = f.Tools, f.Commands, f.Profiles
+			gTools, gCommands, gProfiles, gHooks = f.Tools, f.Commands, f.Profiles, f.Hooks
 		} else if w != "" {
 			b.Warnings = append(b.Warnings, w)
 		}
@@ -271,7 +379,7 @@ func LoadBytes(globalData, projectData []byte) *Bundle {
 				b.Disabled = true
 				return b
 			}
-			pTools, pCommands, pProfiles = f.Tools, f.Commands, f.Profiles
+			pTools, pCommands, pProfiles, pHooks = f.Tools, f.Commands, f.Profiles, f.Hooks
 		} else if w != "" {
 			b.Warnings = append(b.Warnings, w)
 		}
@@ -279,6 +387,7 @@ func LoadBytes(globalData, projectData []byte) *Bundle {
 	b.mergeTools(gTools, pTools)
 	b.mergeCommands(gCommands, pCommands)
 	b.mergeProfiles(gTools, pTools, gProfiles, pProfiles)
+	b.mergeHooks(gHooks, pHooks)
 	return b
 }
 
@@ -585,6 +694,95 @@ func validateProfile(p ProfileDef, validTools map[string]bool) (string, bool) {
 		}
 	}
 	return "", true
+}
+
+// mergeHooks merges global + project hooks: project wins on a name collision,
+// duplicates inside one file keep the first entry. Invalid entries are skipped
+// with a warning; timeouts are clamped after merging.
+func (b *Bundle) mergeHooks(global, project []HookDef) {
+	seen := map[string]bool{}
+	add := func(h HookDef, scope string) {
+		w, ok := validateHook(h)
+		if !ok {
+			b.Warnings = append(b.Warnings, fmt.Sprintf("%s hook %q skipped: %s", scope, h.Name, w))
+			return
+		}
+		h.Scope = scope
+		if h.TimeoutMs == 0 {
+			h.TimeoutMs = defaultHookTimeoutMs
+		} else if h.TimeoutMs < minHookTimeoutMs {
+			h.TimeoutMs = minHookTimeoutMs
+		} else if h.TimeoutMs > maxHookTimeoutMs {
+			h.TimeoutMs = maxHookTimeoutMs
+		}
+		if seen[h.Name] {
+			for i, e := range b.Hooks {
+				if e.Name == h.Name {
+					b.Hooks[i] = h
+					break
+				}
+			}
+			b.Warnings = append(b.Warnings, fmt.Sprintf("project hook %q overrides global", h.Name))
+			return
+		}
+		seen[h.Name] = true
+		b.Hooks = append(b.Hooks, h)
+	}
+	seenGlobal := map[string]bool{}
+	for _, h := range global {
+		if seenGlobal[h.Name] {
+			b.Warnings = append(b.Warnings, fmt.Sprintf("global hook %q skipped: duplicate name (first wins)", h.Name))
+			continue
+		}
+		seenGlobal[h.Name] = true
+		add(h, "global")
+	}
+	seenProject := map[string]bool{}
+	for _, h := range project {
+		if seenProject[h.Name] {
+			b.Warnings = append(b.Warnings, fmt.Sprintf("project hook %q skipped: duplicate name (first wins)", h.Name))
+			continue
+		}
+		seenProject[h.Name] = true
+		add(h, "project")
+	}
+}
+
+// validateHook enforces the hook field rules (§Hooks).
+func validateHook(h HookDef) (string, bool) {
+	if h.Name == "" || len(h.Name) > maxNameLen || !toolNameRe.MatchString(h.Name) {
+		return "name must match ^[a-z0-9][a-z0-9-]*$, max 32 chars", false
+	}
+	if !isHookEvent(h.Event) {
+		return fmt.Sprintf("event must be one of %s", strings.Join(HookEvents, ", ")), false
+	}
+	if strings.TrimSpace(h.Command) == "" {
+		return "command is required", false
+	}
+	switch h.OnError {
+	case "", "allow", "deny":
+	default:
+		return `onError must be "allow" or "deny"`, false
+	}
+	if len(h.Tools) > 0 && !strings.HasPrefix(h.Event, "tool.") {
+		return fmt.Sprintf("tools is only valid for tool.* events (got %s)", h.Event), false
+	}
+	for _, name := range h.Tools {
+		if name != "*" && !toolNameRe.MatchString(name) {
+			return fmt.Sprintf("invalid tools entry %q (must be a tool name or \"*\")", name), false
+		}
+	}
+	return "", true
+}
+
+// isHookEvent reports whether event is a supported hook event.
+func isHookEvent(event string) bool {
+	for _, e := range HookEvents {
+		if e == event {
+			return true
+		}
+	}
+	return false
 }
 
 // templateRefs returns {{.field}} names in tmpl (after $args normalization).

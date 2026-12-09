@@ -158,7 +158,7 @@ touching the prompt; type to filter, then use **Enter** to run a command.
 | `/compact`           | Force context compaction when a safe boundary exists    |
 | `/clear`             | Clear the visible transcript; retain conversation context |
 | `/new`               | Start a fresh persisted conversation                    |
-| `/resume`            | Open the session selector and resume a previous conversation |
+| `/resume [all]`      | Resume a previous conversation from this directory (`all` = every directory) |
 | `/rename <title>`    | Rename the current session                              |
 
 `/models` searches tool-capable models from [models.dev](https://models.dev) for
@@ -184,9 +184,11 @@ so the model never sees them. The choice is a deny list persisted in
 first and the deny list last, so a profile can never re-enable a disabled
 tool. Toggling is refused while a run is active.
 `/new` preserves the previous session file and makes the new session the one
-shown in the exit resume instructions. `/resume` lists previous sessions by
-timestamp, ID, and prompt preview; use **Up / Down**, **Enter**, or **Esc** to
-navigate, resume, or cancel.
+shown in the exit resume instructions. `/resume` lists the sessions recorded in
+this working directory by timestamp, ID, and prompt preview; use **Up / Down**,
+**Enter**, or **Esc** to navigate, resume, or cancel. Sessions are stored in one
+shared directory, so history from other projects is listed only on
+`/resume all` (each row then names its directory).
 `/rename <title>` sets a human-readable name for the current session. The
 session title is reflected in the terminal window title.
 

@@ -17,6 +17,14 @@ import (
 // EventSink receives every AgentEvent emitted by the loop, in order.
 type EventSink func(context.Context, types.AgentEvent) error
 
+// EventHook decorates an EventSink. The plugin hook layer implements it so
+// session lifecycle hooks observe exactly the events the UI sees, without
+// internal/agent importing internal/plugin (which would be an import cycle).
+type EventHook interface {
+	// WrapSink returns a sink that observes events and forwards them to inner.
+	WrapSink(inner EventSink) EventSink
+}
+
 // MessageQueue supplies steering (mid-turn) and follow-up (post-stop) messages.
 // Implementations must be safe for the loop to poll between turns. A nil
 // MessageQueue means no queued messages.
@@ -41,6 +49,10 @@ type Config struct {
 	// MaxBackgroundTasks bounds outstanding background tool tasks (running or
 	// undelivered) per run. Nonpositive means DefaultMaxBackgroundTasks.
 	MaxBackgroundTasks int
+	// Hooks, when non-nil, decorates the event sink (session.start,
+	// prompt.submit, session.end). Tool hooks are applied to the registry
+	// instead; see plugin.WrapHooks.
+	Hooks EventHook
 }
 
 // Loop is a reusable agent driver over a fixed Config and conversation.
@@ -51,12 +63,18 @@ type Loop struct {
 	messages []types.Message
 	emit     EventSink
 	sched    *backgroundScheduler // set only for the duration of Run
+	ended    bool                 // agent_end was emitted for the current Run
 }
 
 // New creates a Loop seeded with prior conversation messages (may be nil).
 func New(cfg Config, history []types.Message, emit EventSink) *Loop {
 	msgs := make([]types.Message, len(history))
 	copy(msgs, history)
+	if cfg.Hooks != nil && emit != nil {
+		if wrapped := cfg.Hooks.WrapSink(emit); wrapped != nil {
+			emit = wrapped
+		}
+	}
 	return &Loop{cfg: cfg, messages: msgs, emit: emit}
 }
 
@@ -73,6 +91,7 @@ func (l *Loop) Run(ctx context.Context, prompts []types.Message) (produced []typ
 	// Background tasks are owned by this run: cancelled and joined on every
 	// exit path so none can outlive it or leak into a later Run.
 	l.sched = newBackgroundScheduler(ctx, l.cfg.MaxBackgroundTasks)
+	l.ended = false
 	defer func() {
 		// Safety net for the exit paths that never reach agent_end (abort,
 		// sink failure, panic): the launch acknowledgement promised every task
@@ -80,6 +99,16 @@ func (l *Loop) Run(ctx context.Context, prompts []types.Message) (produced []typ
 		// drained ahead of its own agent_end, so this is a no-op there.
 		l.drainCompletions(ctx, &produced)
 		l.sched = nil
+		if l.ended {
+			return
+		}
+		// Abort and early provider errors skip the normal end event, but
+		// session.end hooks (logs, notifications, cleanup) must still fire
+		// exactly once. The run context is usually dead here, so the final emit
+		// gets a non-cancellable, time-bounded context.
+		endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
+		defer cancel()
+		_ = l.emitEnd(endCtx)
 	}()
 
 	// Heal interruption damage from a prior aborted run before the next
@@ -124,6 +153,20 @@ func (l *Loop) Run(ctx context.Context, prompts []types.Message) (produced []typ
 		return produced, err
 	}
 	return produced, nil
+}
+
+// emitEnd emits the terminal agent_end event at most once per Run. The defer in
+// Run uses it as a safety net for abort/error exits; normal paths call it
+// directly so they still get the sink's error.
+func (l *Loop) emitEnd(ctx context.Context) error {
+	if l.ended {
+		return nil
+	}
+	l.ended = true
+	if l.emit == nil {
+		return nil
+	}
+	return l.emit(ctx, types.AgentEvent{Type: types.EventAgentEnd, Messages: l.messages})
 }
 
 // runLoop is the shared inner driver. Ported from pi runLoop.
@@ -186,7 +229,7 @@ outer:
 					return err
 				}
 				l.drainCompletions(ctx, produced)
-				return l.emit(ctx, types.AgentEvent{Type: types.EventAgentEnd, Messages: l.messages})
+				return l.emitEnd(ctx)
 			}
 
 			toolCalls := message.ToolCalls()
@@ -253,7 +296,7 @@ outer:
 	// event and its Messages snapshot is complete" holds by construction rather than
 	// by an argument about the idle loop's exit conditions.
 	l.drainCompletions(ctx, produced)
-	return l.emit(ctx, types.AgentEvent{Type: types.EventAgentEnd, Messages: l.messages})
+	return l.emitEnd(ctx)
 }
 
 // streamAssistant runs a single provider stream, emitting message_* events and

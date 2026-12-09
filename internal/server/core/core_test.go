@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/AlvinPlayz23/myagent/internal/agent"
 	"github.com/AlvinPlayz23/myagent/internal/config"
 	"github.com/AlvinPlayz23/myagent/internal/llm"
 	"github.com/AlvinPlayz23/myagent/internal/session"
@@ -406,6 +407,38 @@ func TestSetModelBusyGuard(t *testing.T) {
 	}
 	if got := ss.ModelID(); got != "test/other-model" {
 		t.Errorf("ModelID = %q, want test/other-model", got)
+	}
+}
+
+// modelHook records the SetModel calls a ServerSession forwards to its hook
+// dispatcher (session.start payloads must not keep reporting a stale model).
+type modelHook struct {
+	provider string
+	model    string
+}
+
+func (m *modelHook) SetModel(provider, model string) {
+	m.provider, m.model = provider, model
+}
+
+func (m *modelHook) WrapSink(inner agent.EventSink) agent.EventSink { return inner }
+
+func TestSetModelUpdatesHooks(t *testing.T) {
+	provider := &scriptedProvider{reply: "ok"}
+	m, _ := newTestManager(t, provider)
+	ss, err := m.Create("conn1", CreateParams{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hook := &modelHook{}
+	ss.mu.Lock()
+	ss.cfg.Hooks = hook
+	ss.mu.Unlock()
+	if err := ss.SetModel(provider, llm.Model{Provider: "other", ID: "other-model"}); err != nil {
+		t.Fatal(err)
+	}
+	if hook.provider != "other" || hook.model != "other-model" {
+		t.Fatalf("hook model = %s/%s, want other/other-model", hook.provider, hook.model)
 	}
 }
 

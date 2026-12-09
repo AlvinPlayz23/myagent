@@ -39,6 +39,30 @@ func fillRectColor(c *lipgloss.Canvas, x, y, w, h int, col color.Color) {
 	}
 }
 
+// scratchCanvas holds the parse buffer drawCells needs. Parsing ANSI into cells
+// requires a Screen that Draw can clear explicitly, and allocating one per call
+// meant a fresh full-size buffer for every widget, every frame: measured at 92%
+// of all bytes allocated while streaming.
+//
+// Rendering is single-goroutine, owned by the Bubble Tea update loop (the kit
+// render cache documents the same contract), so one canvas is reused. Draw
+// clears only the rectangle it is given, and Resize never clears the cells it
+// keeps, so no stale content can leak between widgets.
+//
+// The canvas only ever grows. Shrinking it on every narrow widget would make the
+// next wide widget reallocate every row, which is the cost this reuse exists to
+// avoid; oversized rows are cheap and the rect passed to Draw bounds every read.
+var scratchCanvas = lipgloss.NewCanvas(0, 0)
+
+// scratchFor returns the shared parse canvas grown to at least w by h.
+func scratchFor(w, h int) *lipgloss.Canvas {
+	cw, ch := scratchCanvas.Width(), scratchCanvas.Height()
+	if cw < w || ch < h {
+		scratchCanvas.Resize(max(w, cw), max(h, ch))
+	}
+	return scratchCanvas
+}
+
 // drawCells stamps a rendered string into the canvas without erasing the cells
 // under transparent whitespace. That distinction is what lets a Text widget
 // paint over a Card's raised background instead of punching holes in it.
@@ -55,7 +79,7 @@ func drawCells(c *lipgloss.Canvas, s string, x, y, w, h int) {
 	// Parse through a scratch canvas: StyledString.Lines in this ultraviolet
 	// version stops after the first sequence when built without bounds, while
 	// StyledString.Draw honors the explicit area.
-	tmp := lipgloss.NewCanvas(w, endY)
+	tmp := scratchFor(w, endY)
 	uv.NewStyledString(s).Draw(tmp, uv.Rect(0, 0, w, endY))
 	for row := startY; row < endY; row++ {
 		for col := startX; col < endX; col++ {

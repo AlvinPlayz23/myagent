@@ -1,0 +1,75 @@
+{
+  "hooks": [
+    {
+      "name": "protect-env",
+      "description": "Deny any tool call that touches a .env file",
+      "event": "tool.before",
+      "tools": ["read", "bash"],
+      "command": "python \"$HOME/.myagent/hooks/protect_env.py\"",
+      "timeoutMs": 3000,
+      "onError": "deny"
+    },
+    {
+      "name": "block-dangerous",
+      "description": "Deny destructive shell commands (rm -rf /, force push, sudo, curl | sh)",
+      "event": "tool.before",
+      "tools": ["bash"],
+      "command": "python \"$HOME/.myagent/hooks/block_dangerous.py\"",
+      "timeoutMs": 3000,
+      "onError": "deny"
+    },
+    {
+      "name": "workspace-guard",
+      "description": "Keep write/edit inside the session working directory",
+      "event": "tool.before",
+      "tools": ["write", "edit"],
+      "command": "python \"$HOME/.myagent/hooks/workspace_guard.py\"",
+      "timeoutMs": 3000,
+      "onError": "deny"
+    },
+    {
+      "name": "cap-read-lines",
+      "description": "Cap the read tool at 200 lines to protect context",
+      "event": "tool.before",
+      "tools": ["read"],
+      "command": "python \"$HOME/.myagent/hooks/cap_read_lines.py\"",
+      "timeoutMs": 3000
+    },
+    {
+      "name": "autoformat",
+      "description": "Format files after write/edit and report what ran",
+      "event": "tool.after",
+      "tools": ["write", "edit"],
+      "command": "python \"$HOME/.myagent/hooks/autoformat.py\"",
+      "timeoutMs": 15000
+    },
+    {
+      "name": "event-log",
+      "description": "Append all session events to a JSONL log",
+      "event": "session.start",
+      "command": "MYAGENT_HOOK_LOG=\"$HOME/.myagent/hook-log.jsonl\" python \"$HOME/.myagent/hooks/event_log.py\"",
+      "timeoutMs": 3000
+    },
+    {
+      "name": "prompt-log",
+      "description": "Append every submitted prompt to the same log",
+      "event": "prompt.submit",
+      "command": "MYAGENT_HOOK_LOG=\"$HOME/.myagent/hook-log.jsonl\" python \"$HOME/.myagent/hooks/event_log.py\"",
+      "timeoutMs": 3000
+    },
+    {
+      "name": "done-log",
+      "description": "Append the run summary to the same log",
+      "event": "session.end",
+      "command": "MYAGENT_HOOK_LOG=\"$HOME/.myagent/hook-log.jsonl\" python \"$HOME/.myagent/hooks/event_log.py\"",
+      "timeoutMs": 3000
+    },
+    {
+      "name": "notify-done",
+      "description": "Print a one-line run summary to the terminal",
+      "event": "session.end",
+      "command": "python \"$HOME/.myagent/hooks/notify_done.py\"",
+      "timeoutMs": 5000
+    }
+  ]
+}

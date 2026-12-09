@@ -323,6 +323,14 @@ func (t *Tool) runPrepared(ctx context.Context, p *prepared, id, callID string) 
 	rep := t.newReport(p, id, callID)
 	runCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
+	// Stamp subagent provenance onto every hook payload this run emits: the
+	// child shares the parent dispatcher, so hooks need a way to tell the
+	// runs apart (and prompt.submit must not look like a user prompt).
+	runCtx = agent.WithHookMeta(runCtx, agent.HookMeta{
+		Agent:           "subagent",
+		TaskID:          id,
+		ParentSessionID: p.cfg.Model.SessionID,
+	})
 
 	details := Details{Model: p.cfg.Model.ID, Effort: string(p.cfg.Effort)}
 	traj := newTrajectory()

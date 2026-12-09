@@ -1,8 +1,11 @@
 package kit
 
 import (
+	"strings"
+
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/AlvinPlayz23/myagent/internal/tui"
 )
@@ -113,11 +116,14 @@ func (h *Hoverable) Render(w, hgt int) string {
 		return ""
 	}
 	return h.cache.Render(w, hgt, subtreeRev(h), func() string {
+		// The child paints full width with trailing padding; its text width is
+		// what the hover surface should cover.
+		child := h.Child.Render(w, hgt)
 		cv := lipgloss.NewCanvas(w, hgt)
 		if h.hovered && h.Surface != (tui.Token{}) {
-			fillRect(cv, 0, 0, w, hgt, h.Surface)
+			fillRect(cv, 0, 0, hoverSurfaceWidth(child, w), hgt, h.Surface)
 		}
-		drawWidget(cv, h.Child, h.Bounds(), h.Bounds())
+		drawCells(cv, child, 0, 0, w, hgt)
 		if h.hovered && h.Marker != "" {
 			fg := tokenOr(h.MarkerFg, DefaultTheme().Text.Strong).Color()
 			for y := 0; y < hgt; y++ {
@@ -126,6 +132,22 @@ func (h *Hoverable) Render(w, hgt int) string {
 		}
 		return padCanvas(cv, w, hgt)
 	})
+}
+
+// hoverSurfaceWidth is how far the hover background reaches: the longest line
+// of the child's text (trailing padding ignored) plus a one-cell pad, capped at
+// the block width. Hover tints the content, not the empty viewport beside it.
+func hoverSurfaceWidth(content string, limit int) int {
+	width := 0
+	for _, line := range strings.Split(content, "\n") {
+		if lw := ansi.StringWidth(strings.TrimRight(ansi.Strip(line), " ")); lw > width {
+			width = lw
+		}
+	}
+	if width == 0 {
+		return 0
+	}
+	return min(limit, width+2)
 }
 
 // Children exposes the wrapped child to Root's hit/focus/rev walks.

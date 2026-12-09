@@ -222,9 +222,15 @@ type theme struct {
 	userBlock      lipgloss.Style
 	userBlockRight lipgloss.Style
 	queuedLabel    lipgloss.Style
-	toolPending    lipgloss.Style
-	toolSuccess    lipgloss.Style
-	toolError      lipgloss.Style
+	// composerSurface/accent/muted/fill are the tokens-composer chrome, built
+	// once per theme instead of once per frame.
+	composerSurface lipgloss.Style
+	composerAccent  lipgloss.Style
+	composerMuted   lipgloss.Style
+	composerFill    lipgloss.Style
+	toolPending     lipgloss.Style
+	toolSuccess     lipgloss.Style
+	toolError       lipgloss.Style
 	// thoughtRail is the faint dotted column for reasoning bodies. It is
 	// deliberately not the tool status glyph, so a thinking block never reads
 	// like a pending tool row.
@@ -270,10 +276,13 @@ func (t *theme) TokenSet() Tokens { return t.tokens }
 // palette definition.
 func newTheme() *theme {
 	t := CurrentThemeTokens()
-	// Chat bubbles sit on a slightly darker surface than the raised card so
-	// they read as their own layer on wide terminals.
+	// Chat bubbles sit on a clearly shaded surface so they read as their own
+	// layer on wide terminals. The tint runs toward the text color instead of
+	// the page background: blending toward the background produced a shade only
+	// a few RGB steps from the canvas, which disappeared on most terminals
+	// (and inverts to near-white on light themes).
 	bubbleBg := newToken(
-		blendAdaptive(t.Background.Raised.Base.adaptive(StateBase), t.Background.Base.adaptive(StateBase), 0.55),
+		blendAdaptive(t.Background.Raised.Base.adaptive(StateBase), t.Text.Base.adaptive(StateBase), 0.10),
 		t.Background.Base.adaptive(StateBase),
 	)
 	return &theme{
@@ -293,6 +302,15 @@ func newTheme() *theme {
 			BorderLeftForeground(t.Agent(0).Color()).
 			Padding(0, 1),
 		queuedLabel: lipgloss.NewStyle().Foreground(t.Text.Action.Secondary.Color()),
+		// Composer chrome styles. These were rebuilt with lipgloss.NewStyle on
+		// every renderComposerAt call, i.e. on every kit frame; the theme is
+		// already the single place the rest of the transcript resolves colour.
+		composerSurface: lipgloss.NewStyle().
+			Background(t.Background.Raised.Base.Color()).
+			Foreground(t.Text.Base.Color()),
+		composerAccent: lipgloss.NewStyle().Foreground(t.Agent(0).Color()),
+		composerMuted:  lipgloss.NewStyle().Foreground(t.Text.Muted.Color()),
+		composerFill:   lipgloss.NewStyle().Foreground(t.Background.Raised.Base.Color()),
 		// Pending is amber so it never reads as dim/muted text; success and
 		// error keep their green/red meanings. Headers stay neutral — the
 		// status icon/color carries the state, not the whole line.

@@ -1,0 +1,894 @@
+<!DOCTYPE html>
+<html lang="en" data-panes="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>myagent — design direction</title>
+<style>
+  :root {
+    --bone: #FBFAF8;
+    --bone-2: #F5F4F0;
+    --card: #FFFFFF;
+    --hair: #E7E5E0;
+    --hair-2: #DCD9D2;
+    --ink: #191917;
+    --ink-2: #3A3835;
+    --muted: #78756F;
+    --faint: #A8A5A0;
+    --teal: #346538;
+    --teal-bg: #EDF3EF;
+    --max: 1120px;
+
+    --sans: 'SF Pro Text', 'Geist Sans', 'Helvetica Neue', system-ui, sans-serif;
+    --serif: 'Iowan Old Style', 'Newsreader', 'Palatino Linotype', ui-serif, serif;
+    --mono: 'Berkeley Mono', 'JetBrains Mono', 'SF Mono', ui-monospace, 'Cascadia Mono', monospace;
+  }
+
+  * { box-sizing: border-box; }
+
+  html { -webkit-text-size-adjust: 100%; }
+
+  body {
+    margin: 0;
+    background: var(--bone);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection { background: #1F3B38; color: #F2FFFC; }
+
+  .wrap { max-width: var(--max); margin: 0 auto; padding: 0 28px 120px; }
+
+  /* ── typography ───────────────────────────────────────────── */
+
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin: 0 0 18px;
+  }
+
+  h1 {
+    font-family: var(--serif);
+    font-weight: 400;
+    font-size: clamp(34px, 4.6vw, 57px);
+    line-height: 1.06;
+    letter-spacing: -.026em;
+    margin: 0 0 22px;
+    max-width: 19ch;
+  }
+
+  h2 {
+    font-family: var(--serif);
+    font-weight: 400;
+    font-size: clamp(23px, 2.5vw, 31px);
+    letter-spacing: -.019em;
+    line-height: 1.16;
+    margin: 0 0 10px;
+  }
+
+  h3 {
+    font-size: 14.5px;
+    font-weight: 600;
+    letter-spacing: -.005em;
+    margin: 0;
+  }
+
+  p { margin: 0 0 16px; max-width: 66ch; color: var(--ink-2); }
+  p.lede { font-size: 17px; line-height: 1.58; color: var(--ink-2); max-width: 62ch; }
+  .small { font-size: 13px; line-height: 1.55; color: var(--muted); }
+
+  code, .mono { font-family: var(--mono); font-size: .86em; }
+  code { background: var(--bone-2); padding: 1px 5px; border-radius: 4px; color: var(--ink-2); }
+
+  a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--hair-2); }
+
+  /* ── header ───────────────────────────────────────────────── */
+
+  header.top { padding: 84px 0 64px; }
+
+  .meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 26px;
+    margin-top: 34px;
+    padding-top: 20px;
+    border-top: 1px solid var(--hair);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+
+  .meta-row span b { font-weight: 500; color: var(--ink-2); }
+
+  /* ── sections ─────────────────────────────────────────────── */
+
+  section { padding: 78px 0 0; }
+
+  .sec-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 24px;
+    margin-bottom: 30px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--hair);
+  }
+
+  .sec-num {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .12em;
+    color: var(--faint);
+    white-space: nowrap;
+  }
+
+  /* ── variant cards ────────────────────────────────────────── */
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(316px, 1fr));
+    gap: 20px;
+    align-items: start;
+  }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--hair);
+    border-radius: 12px;
+    padding: 22px 22px 20px;
+  }
+
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+
+  .card-head .tag {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: .06em;
+    color: var(--muted);
+    border: 1px solid var(--hair);
+    border-radius: 4px;
+    padding: 2px 7px;
+    white-space: nowrap;
+  }
+
+  .card-sub { font-size: 13px; color: var(--muted); margin: 2px 0 18px; max-width: none; }
+
+  .src {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--faint);
+    word-break: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.5;
+    margin: 0 0 18px;
+    padding: 7px 9px;
+    background: var(--bone-2);
+    border-radius: 5px;
+  }
+
+  /* swatches */
+
+  .swatches { display: flex; gap: 0; margin: 0 0 6px; border-radius: 6px; overflow: hidden; border: 1px solid var(--hair); }
+  .swatches i { display: block; flex: 1; height: 26px; }
+
+  .legend {
+    display: flex;
+    justify-content: space-between;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    color: var(--faint);
+    margin: 0 0 20px;
+    letter-spacing: .02em;
+  }
+
+  /* ── terminal pane ───────────────────────────────────────── */
+
+  .pane {
+    border-radius: 9px;
+    overflow: hidden;
+    border: 1px solid #232323;
+    background: var(--p-bg);
+    color: var(--p-text);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.62;
+    margin: 0 0 18px;
+  }
+
+  .pane-bar {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 7px 10px;
+    background: var(--p-bar);
+    border-bottom: 1px solid var(--p-edge);
+  }
+
+  .pane-bar i { width: 7px; height: 7px; border-radius: 50%; background: var(--p-faint); opacity: .55; }
+
+  .pane-bar .pane-name {
+    margin-left: 7px;
+    font-size: 9.5px;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    color: var(--p-faint);
+  }
+
+  .screen { padding: 18px 14px 16px; }
+
+  /* per-variant palettes (dark) */
+  .pane { --p-bg: #141414; --p-bar: #1a1a1a; --p-edge: #262626; --p-text: #e8e8e6; --p-muted: #8a8a88; --p-faint: #5c5c5a; --p-accent: #bb9af7; --p-ok: #9ece6a; --p-warn: #e0af68; --p-err: #f7768e; --p-focus: #505058; --p-rule: #323237; --p-chip: #2c2c2c; }
+
+  .pane[data-v="opencode"] { --p-bg: #0a0a0a; --p-bar: #111111; --p-edge: #1e1e1e; --p-text: #eeeeee; --p-muted: #808080; --p-faint: #606060; --p-accent: #fab283; --p-ok: #7fd88f; --p-warn: #f5a742; --p-err: #e06c75; --p-focus: #484848; --p-rule: #484848; --p-chip: #1e1e1e; }
+
+  .pane[data-v="myagent"] { --p-bg: #0a0a0a; --p-bar: #111111; --p-edge: #1e1e1e; --p-text: #eeeeee; --p-muted: #808080; --p-faint: #5a5a5a; --p-accent: #00afff; --p-ok: #7fd88f; --p-warn: #f5a742; --p-err: #e06c75; --p-focus: #484848; --p-rule: #484848; --p-chip: #1e1e1e; }
+
+  .pane[data-v="proposed"] { --p-bg: #0e0e0d; --p-bar: #131312; --p-edge: #201f1e; --p-text: #e9e7e2; --p-muted: #8b8880; --p-faint: #5d5b56; --p-accent: #4fc7b5; --p-ok: #86c08a; --p-warn: #d9a441; --p-err: #e0716f; --p-focus: #3f7a72; --p-rule: #262624; --p-chip: #201f1e; }
+
+  /* light panes */
+  html[data-panes="light"] .pane { --p-bg: #eeeeee; --p-bar: #e4e4e4; --p-edge: #d6d6d6; --p-text: #262626; --p-muted: #767676; --p-faint: #b2b2b2; --p-accent: #7d4bc6; --p-ok: #378e23; --p-warn: #a27612; --p-err: #cd3048; --p-focus: #8e8e8e; --p-rule: #b2b2b2; --p-chip: #dedede; }
+  html[data-panes="light"] .pane { border-color: #d6d6d6; }
+
+  html[data-panes="light"] .pane[data-v="opencode"] { --p-bg: #ffffff; --p-bar: #fafafa; --p-edge: #ebebeb; --p-text: #1a1a1a; --p-muted: #8a8a8a; --p-faint: #a0a0a0; --p-accent: #3b7dd8; --p-ok: #3d9a57; --p-warn: #d68c27; --p-err: #d1383d; --p-focus: #b8b8b8; --p-rule: #b8b8b8; --p-chip: #f5f5f5; }
+
+  html[data-panes="light"] .pane[data-v="myagent"] { --p-bg: #ffffff; --p-bar: #fafafa; --p-edge: #ebebeb; --p-text: #1a1a1a; --p-muted: #8a8a8a; --p-faint: #a8a8a8; --p-accent: #005f87; --p-ok: #3d9a57; --p-warn: #d68c27; --p-err: #d1383d; --p-focus: #b8b8b8; --p-rule: #b8b8b8; --p-chip: #f5f5f5; }
+
+  html[data-panes="light"] .pane[data-v="proposed"] { --p-bg: #fbfaf8; --p-bar: #f2f1ed; --p-edge: #e7e5e0; --p-text: #1b1a18; --p-muted: #78756f; --p-faint: #a8a5a0; --p-accent: #0e7c72; --p-ok: #2f7d4f; --p-warn: #9a6b12; --p-err: #b3261e; --p-focus: #0e7c72; --p-rule: #e2e0db; --p-chip: #f3f2ef; }
+
+  /* screen primitives */
+
+  .center { text-align: center; }
+  .mark { letter-spacing: .18em; font-size: 12px; }
+  .mark .dim { color: var(--p-muted); }
+  .accent { color: var(--p-accent); }
+  .muted { color: var(--p-muted); }
+  .faint { color: var(--p-faint); }
+  .ok { color: var(--p-ok); }
+  .err { color: var(--p-err); }
+  .warn { color: var(--p-warn); }
+
+  .title-line { font-size: 12.5px; letter-spacing: .06em; margin-bottom: 14px; }
+
+  .prompt-box {
+    border: 1px solid var(--p-focus);
+    border-radius: 7px;
+    padding: 8px 10px;
+    margin: 0 auto 14px;
+    text-align: left;
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+  }
+
+  .prompt-box.plain { border-color: transparent; padding-left: 0; padding-right: 0; }
+
+  .prompt-line { border-top: 1px solid var(--p-rule); border-bottom: 1px solid var(--p-rule); padding: 8px 2px; margin: 0 0 14px; }
+
+  .cue { color: var(--p-accent); }
+  .placeholder { color: var(--p-faint); }
+
+  .hints {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 4px 14px;
+    font-size: 10.5px;
+    color: var(--p-faint);
+    margin-bottom: 12px;
+  }
+
+  .cwdline { text-align: center; font-size: 10.5px; color: var(--p-faint); }
+
+  kbd {
+    font-family: var(--mono);
+    font-size: 9.5px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    color: var(--p-muted);
+    border: 1px solid var(--p-edge);
+    background: var(--p-chip);
+    letter-spacing: .02em;
+  }
+
+  /* myagent current menu mock */
+
+  .menu { display: inline-block; text-align: left; margin: 0 auto 12px; font-size: 11px; }
+  .menu div { display: flex; gap: 26px; justify-content: space-between; padding: 1px 0; }
+  .menu .k { color: var(--p-muted); }
+
+  /* transcript strip (proposal only) */
+
+  .turn { margin: 0 auto; max-width: 100%; }
+  .turn-user {
+    border-left: 1px solid var(--p-accent);
+    background: var(--p-chip);
+    padding: 6px 10px;
+    margin-bottom: 10px;
+    color: var(--p-text);
+  }
+  .turn-tool { display: flex; gap: 8px; align-items: baseline; color: var(--p-muted); font-size: 10.5px; }
+  .turn-tool .glyph { color: var(--p-ok); }
+  .turn-rail { border-left: 1px dotted var(--p-faint); padding-left: 10px; color: var(--p-faint); font-size: 10.5px; margin: 4px 0 0 2px; }
+
+  .statusbar {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    border-top: 1px solid var(--p-rule);
+    margin-top: 14px;
+    padding-top: 8px;
+    font-size: 10px;
+    color: var(--p-faint);
+  }
+
+  /* card notes */
+
+  .notes { list-style: none; padding: 0; margin: 0; }
+  .notes li {
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: var(--ink-2);
+    padding: 7px 0;
+    border-top: 1px solid var(--hair);
+    display: flex;
+    gap: 9px;
+    align-items: baseline;
+  }
+  .notes li:first-child { border-top: 0; padding-top: 2px; }
+  .notes li span.k {
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: .08em;
+    text-transform: uppercase;
+    color: var(--faint);
+    flex: 0 0 46px;
+    padding-top: 2px;
+  }
+
+  /* ── token table ─────────────────────────────────────────── */
+
+  .table-wrap { border: 1px solid var(--hair); border-radius: 12px; overflow: hidden; background: var(--card); }
+
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+
+  th {
+    text-align: left;
+    font-family: var(--mono);
+    font-size: 9.5px;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    font-weight: 500;
+    color: var(--muted);
+    padding: 12px 16px;
+    background: var(--bone-2);
+    border-bottom: 1px solid var(--hair);
+    white-space: nowrap;
+  }
+
+  td {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--hair);
+    vertical-align: middle;
+  }
+
+  tr:last-child td { border-bottom: 0; }
+
+  td.role { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
+
+  .hex { display: inline-flex; align-items: center; gap: 7px; font-family: var(--mono); font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+  .hex b { display: inline-block; width: 11px; height: 11px; border-radius: 3px; border: 1px solid rgba(0,0,0,.1); }
+
+  td.dim { color: var(--faint); font-size: 12px; }
+
+  /* ── principles ──────────────────────────────────────────── */
+
+  .principles { display: grid; grid-template-columns: repeat(auto-fit, minmax(268px, 1fr)); gap: 0 34px; }
+
+  .principle { padding: 18px 0 20px; border-top: 1px solid var(--hair); }
+  .principle .n { font-family: var(--mono); font-size: 10px; color: var(--faint); letter-spacing: .1em; display: block; margin-bottom: 7px; }
+  .principle h3 { margin-bottom: 5px; }
+  .principle p { font-size: 13px; line-height: 1.55; margin: 0; color: var(--muted); max-width: none; }
+  .principle p em { color: var(--ink-2); font-style: normal; }
+
+  /* ── proposal section ───────────────────────────────────── */
+
+  .split { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 30px; align-items: start; }
+  @media (max-width: 880px) { .split { grid-template-columns: 1fr; } }
+
+  .controls { display: flex; gap: 8px; margin-bottom: 14px; align-items: center; flex-wrap: wrap; }
+
+  button.toggle {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    letter-spacing: .04em;
+    color: var(--muted);
+    background: var(--card);
+    border: 1px solid var(--hair);
+    border-radius: 5px;
+    padding: 5px 10px;
+    cursor: pointer;
+    transition: color .15s, border-color .15s, background .15s;
+  }
+  button.toggle:hover { color: var(--ink); border-color: var(--hair-2); }
+  button.toggle[aria-pressed="true"] { color: var(--ink); background: var(--bone-2); border-color: var(--hair-2); }
+  button.toggle:active { transform: scale(.98); }
+
+  .controls .spacer { flex: 1; }
+
+  /* big mock */
+  .mock { --p-bg: #0e0e0d; --p-bar: #131312; --p-edge: #201f1e; --p-text: #e9e7e2; --p-muted: #8b8880; --p-faint: #5d5b56; --p-accent: #4fc7b5; --p-ok: #86c08a; --p-warn: #d9a441; --p-err: #e0716f; --p-rule: #262624; --p-chip: #201f1e; --p-focus: #3f7a72; }
+  html[data-panes="light"] .mock { --p-bg: #fbfaf8; --p-bar: #f2f1ed; --p-edge: #e7e5e0; --p-text: #1b1a18; --p-muted: #78756f; --p-faint: #a8a5a0; --p-accent: #0e7c72; --p-ok: #2f7d4f; --p-warn: #9a6b12; --p-err: #b3261e; --p-rule: #e2e0db; --p-chip: #f3f2ef; --p-focus: #0e7c72; }
+
+  .mock { border-radius: 11px; overflow: hidden; border: 1px solid #232322; background: var(--p-bg); color: var(--p-text); font-family: var(--mono); font-size: 12px; line-height: 1.7; }
+  html[data-panes="light"] .mock { border-color: #e2e0db; }
+  .mock .chrome { display: flex; align-items: center; gap: 6px; padding: 9px 12px; background: var(--p-bar); border-bottom: 1px solid var(--p-edge); }
+  .mock .chrome i { width: 8px; height: 8px; border-radius: 50%; background: var(--p-faint); opacity: .5; }
+  .mock .chrome span { margin-left: 8px; font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--p-faint); }
+  .mock .body { padding: 46px 30px 26px; }
+  .mock .measure { max-width: 600px; margin: 0 auto; }
+
+  .home-mark { text-align: center; font-size: 15px; letter-spacing: .22em; margin-bottom: 6px; color: var(--p-text); }
+  .home-mark .accent { letter-spacing: .22em; }
+  .home-sub { text-align: center; font-size: 10px; color: var(--p-faint); margin-bottom: 40px; letter-spacing: .04em; }
+
+  .big-prompt { border-top: 1px solid var(--p-rule); border-bottom: 1px solid var(--p-rule); padding: 11px 2px; display: flex; gap: 10px; align-items: baseline; transition: border-color .2s; }
+  .mock[data-state="focused"] .big-prompt { border-color: var(--p-accent); }
+
+  .big-prompt .cue { color: var(--p-accent); opacity: .55; transition: opacity .2s; }
+  .mock[data-state="focused"] .big-prompt .cue { opacity: 1; }
+
+  .caret { display: inline-block; width: 6px; height: 12px; background: var(--p-accent); vertical-align: -2px; opacity: 0; }
+  .mock[data-state="focused"] .caret { opacity: 1; animation: blink 1.15s steps(1) infinite; }
+  @keyframes blink { 0%, 49% { opacity: 1; } 50%, 100% { opacity: 0; } }
+
+  .big-context {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 10px;
+    color: var(--p-faint);
+    margin-top: 8px;
+    opacity: 0;
+    transition: opacity .2s;
+  }
+  .mock[data-state="focused"] .big-context { opacity: 1; }
+
+  .big-hints {
+    display: flex;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    margin-top: 26px;
+    font-size: 10.5px;
+    color: var(--p-faint);
+  }
+
+  .big-status {
+    display: flex;
+    justify-content: space-between;
+    gap: 14px;
+    border-top: 1px solid var(--p-rule);
+    margin-top: 26px;
+    padding-top: 9px;
+    font-size: 10px;
+    color: var(--p-faint);
+    opacity: 0;
+    transition: opacity .2s;
+  }
+  .mock[data-state="focused"] .big-status { opacity: 1; }
+
+  .mock-caption { font-family: var(--mono); font-size: 10px; color: var(--faint); letter-spacing: .04em; margin: 9px 0 0; }
+
+  /* anatomy list */
+  .anatomy { list-style: none; padding: 0; margin: 0; }
+  .anatomy li { display: flex; gap: 12px; padding: 11px 0; border-top: 1px solid var(--hair); font-size: 13px; line-height: 1.5; color: var(--ink-2); }
+  .anatomy li:first-child { border-top: 0; padding-top: 0; }
+  .anatomy li b {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--teal);
+    background: var(--teal-bg);
+    border-radius: 3px;
+    width: 18px;
+    height: 18px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 18px;
+    margin-top: 2px;
+  }
+  .anatomy li span { color: var(--muted); }
+  .anatomy li span em { font-style: normal; color: var(--ink-2); }
+
+  /* footer */
+  footer { margin-top: 90px; padding-top: 22px; border-top: 1px solid var(--hair); }
+  footer p { font-size: 12px; color: var(--muted); margin: 0 0 6px; }
+  footer ul { margin: 8px 0 0; padding: 0; list-style: none; font-family: var(--mono); font-size: 10.5px; color: var(--faint); line-height: 1.9; }
+
+  @media (max-width: 640px) {
+    .wrap { padding: 0 18px 80px; }
+    header.top { padding: 52px 0 40px; }
+    section { padding: 56px 0 0; }
+    .mock .body { padding: 34px 16px 20px; }
+    .sec-head { flex-direction: column; gap: 6px; align-items: flex-start; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .caret { animation: none; }
+    * { transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <p class="eyebrow">myagent · design direction</p>
+    <h1>Quieter than the terminals it borrows from.</h1>
+    <p class="lede">myagent already speaks OpenCode&rsquo;s language: its token set is OpenCode v2, verbatim, palette and all. What it has not done is decide what belongs to <em>myagent</em>. This page reads all three codebases side by side, extracts the one mechanic each one owns, and proposes a single direction built from them.</p>
+    <div class="meta-row">
+      <span><b>read</b> opencode/packages/tui</span>
+      <span><b>read</b> grok-build/crates/&hellip;/theme</span>
+      <span><b>read</b> internal/tui/theme.go · welcome.go</span>
+      <span><b>state</b> proposal only — no Go changed</span>
+    </div>
+  </header>
+
+  <section id="systems">
+    <div class="sec-head">
+      <h2>Three systems</h2>
+      <span class="sec-num">01 / variants</span>
+    </div>
+
+    <div class="cards">
+
+      <!-- ── opencode ─────────────────────────────────────── -->
+      <article class="card">
+        <div class="card-head">
+          <h3>OpenCode</h3>
+          <span class="tag">layout</span>
+        </div>
+        <p class="card-sub">Pure neutral staircase, one peach accent, everything centered on a 75-column measure.</p>
+        <p class="src">packages/tui/src/theme/assets/v2/<br>opencode.json<br>packages/tui/src/routes/home.tsx</p>
+
+        <div class="swatches">
+          <i style="background:#0a0a0a"></i><i style="background:#141414"></i><i style="background:#1e1e1e"></i><i style="background:#484848"></i><i style="background:#808080"></i><i style="background:#eeeeee"></i><i style="background:#fab283"></i>
+        </div>
+        <div class="legend"><span>0a0a0a</span><span>484848</span><span>fab283</span></div>
+
+        <div class="pane" data-v="opencode">
+          <div class="pane-bar"><i></i><i></i><i></i><span class="pane-name">opencode</span></div>
+          <div class="screen center">
+            <div class="mark" style="margin-bottom:26px"><span class="dim">open</span>code</div>
+            <div class="prompt-box"><span class="placeholder">Fix a TODO in the codebase</span></div>
+            <div class="hints"><span><kbd>ctrl+p</kbd> commands</span><span><kbd>tab</kbd> agent</span><span><kbd>enter</kbd> send</span></div>
+            <div class="cwdline">~/code/myagent</div>
+          </div>
+        </div>
+
+        <ul class="notes">
+          <li><span class="k">take</span><span>Centered composition capped at <code>maxWidth 75</code>; the prompt is the only object on the screen.</span></li>
+          <li><span class="k">take</span><span>Eleven neutral steps, then exactly one accent. Nothing is tinted that is not the accent.</span></li>
+          <li><span class="k">cost</span><span>The prompt is a boxed rounded rectangle at rest, so idle and focused look identical.</span></li>
+        </ul>
+      </article>
+
+      <!-- ── grok build ───────────────────────────────────── -->
+      <article class="card">
+        <div class="card-head">
+          <h3>Grok Build</h3>
+          <span class="tag">chrome</span>
+        </div>
+        <p class="card-sub">Neutral gray chassis, TokyoNight accents, and a prompt border that brightens only when focused.</p>
+        <p class="src">&hellip;/xai-grok-pager-render/src/theme/<br>groknight.rs &middot; grokday.rs</p>
+
+        <div class="swatches">
+          <i style="background:#0a0a0a"></i><i style="background:#141414"></i><i style="background:#242424"></i><i style="background:#323237"></i><i style="background:#6c6c6c"></i><i style="background:#e1e1e1"></i><i style="background:#bb9af7"></i>
+        </div>
+        <div class="legend"><span>141414</span><span>323237</span><span>bb9af7</span></div>
+
+        <div class="pane" data-v="grok">
+          <div class="pane-bar"><i></i><i></i><i></i><span class="pane-name">grok</span></div>
+          <div class="screen">
+            <div class="mark center" style="margin-bottom:22px"><span class="dim">grok</span></div>
+            <div class="prompt-line"><span class="cue">│</span> <span class="placeholder">Ask anything, or / for commands</span></div>
+            <div class="hints" style="justify-content:flex-start;padding-left:2px"><span><kbd>ctrl+p</kbd> commands</span><span><kbd>shift+tab</kbd> mode</span><span><kbd>?</kbd> help</span></div>
+            <div class="statusbar"><span>grok-4 · ~/code/myagent</span><span class="faint">12% ctx</span></div>
+          </div>
+        </div>
+
+        <ul class="notes">
+          <li><span class="k">take</span><span>A border exists to signal state: <code>#323237</code> at rest, <code>#505058</code> focused. Chrome is a signal, never decoration.</span></li>
+          <li><span class="k">take</span><span>A single hairline status bar at the bottom edge: model, path, context. One line, always there.</span></li>
+          <li><span class="k">cost</span><span>Nine accent hues at once. Magenta, blue, teal, orange and green all compete in one screen.</span></li>
+        </ul>
+      </article>
+
+      <!-- ── myagent today ───────────────────────────────── -->
+      <article class="card">
+        <div class="card-head">
+          <h3>myagent <span style="color:var(--faint);font-weight:400">today</span></h3>
+          <span class="tag">borrowed</span>
+        </div>
+        <p class="card-sub">OpenCode&rsquo;s tokens unchanged, plus an azure&ndash;teal orb and a five-row welcome menu.</p>
+        <p class="src">internal/tui/theme.go · themes.json<br>internal/tui/welcome.go</p>
+
+        <div class="swatches">
+          <i style="background:#0a0a0a"></i><i style="background:#141414"></i><i style="background:#484848"></i><i style="background:#808080"></i><i style="background:#eeeeee"></i><i style="background:#0087d7"></i><i style="background:#005f87"></i>
+        </div>
+        <div class="legend"><span>0a0a0a</span><span>484848</span><span>005f87</span></div>
+
+        <div class="pane" data-v="myagent">
+          <div class="pane-bar"><i></i><i></i><i></i><span class="pane-name">myagent</span></div>
+          <div class="screen center">
+            <div class="mark" style="margin-bottom:12px;letter-spacing:.12em;line-height:1.15"><span class="accent">███</span><br><span class="muted">███</span></div>
+            <div class="title-line">myagent</div>
+            <div class="menu">
+              <div><span>Start typing</span><span class="k">↵</span></div>
+              <div><span>Commands &amp; keys</span><span class="k">/help</span></div>
+              <div><span>Resume a session</span><span class="k">/resume</span></div>
+              <div><span>Switch model</span><span class="k">/models</span></div>
+              <div><span>Quit</span><span class="k">ctrl+c</span></div>
+            </div>
+            <div class="cwdline">Type a prompt to begin · /help for commands</div>
+            <div class="cwdline" style="margin-top:6px">~/code/myagent</div>
+          </div>
+        </div>
+
+        <ul class="notes">
+          <li><span class="k">keep</span><span>The orb. A teal&ndash;azure accent is the only thing on this screen that could not be OpenCode.</span></li>
+          <li><span class="k">cut</span><span>The five-row menu. It is a settings page drawn on a first screen, and it makes home look like a launcher.</span></li>
+          <li><span class="k">fix</span><span>Tokens are borrowed wholesale, so light mode still looks like a different product than dark mode.</span></li>
+        </ul>
+      </article>
+
+    </div>
+  </section>
+
+  <section id="tokens">
+    <div class="sec-head">
+      <h2>What each one actually names</h2>
+      <span class="sec-num">02 / token map</span>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>role</th>
+            <th>opencode</th>
+            <th>grok-build</th>
+            <th>myagent today</th>
+            <th>proposed</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="role">canvas</td>
+            <td><span class="hex"><b style="background:#0a0a0a"></b>0a0a0a</span></td>
+            <td><span class="hex"><b style="background:#141414"></b>141414</span></td>
+            <td><span class="hex"><b style="background:#0a0a0a"></b>0a0a0a</span></td>
+            <td><span class="hex"><b style="background:#0e0e0d"></b>0e0e0d</span></td>
+          </tr>
+          <tr>
+            <td class="role">surface</td>
+            <td><span class="hex"><b style="background:#141414"></b>141414</span></td>
+            <td><span class="hex"><b style="background:#242424"></b>242424</span></td>
+            <td><span class="hex"><b style="background:#141414"></b>141414</span></td>
+            <td><span class="hex"><b style="background:#161615"></b>161615</span></td>
+          </tr>
+          <tr>
+            <td class="role">hairline</td>
+            <td><span class="hex"><b style="background:#484848"></b>484848</span></td>
+            <td><span class="hex"><b style="background:#323237"></b>323237</span></td>
+            <td><span class="hex"><b style="background:#484848"></b>484848</span></td>
+            <td><span class="hex"><b style="background:#262624"></b>262624</span></td>
+          </tr>
+          <tr>
+            <td class="role">text</td>
+            <td><span class="hex"><b style="background:#eeeeee"></b>eeeeee</span></td>
+            <td><span class="hex"><b style="background:#e1e1e1"></b>e1e1e1</span></td>
+            <td><span class="hex"><b style="background:#eeeeee"></b>eeeeee</span></td>
+            <td><span class="hex"><b style="background:#e9e7e2"></b>e9e7e2</span></td>
+          </tr>
+          <tr>
+            <td class="role">muted</td>
+            <td><span class="hex"><b style="background:#808080"></b>808080</span></td>
+            <td><span class="hex"><b style="background:#6c6c6c"></b>6c6c6c</span></td>
+            <td><span class="hex"><b style="background:#808080"></b>808080</span></td>
+            <td><span class="hex"><b style="background:#8b8880"></b>8b8880</span></td>
+          </tr>
+          <tr>
+            <td class="role">accent</td>
+            <td><span class="hex"><b style="background:#fab283"></b>fab283</span></td>
+            <td><span class="hex"><b style="background:#bb9af7"></b>bb9af7</span></td>
+            <td><span class="hex"><b style="background:#00afff"></b>00afff orb</span></td>
+            <td><span class="hex"><b style="background:#4fc7b5"></b>4fc7b5</span></td>
+          </tr>
+          <tr>
+            <td class="role">focus</td>
+            <td class="dim">same as hairline</td>
+            <td><span class="hex"><b style="background:#505058"></b>505058</span></td>
+            <td class="dim">same as hairline</td>
+            <td><span class="hex"><b style="background:#3f7a72"></b>3f7a72</span></td>
+          </tr>
+          <tr>
+            <td class="role">light canvas</td>
+            <td><span class="hex"><b style="background:#ffffff"></b>ffffff</span></td>
+            <td><span class="hex"><b style="background:#eeeeee"></b>eeeeee</span></td>
+            <td><span class="hex"><b style="background:#ffffff"></b>ffffff</span></td>
+            <td><span class="hex"><b style="background:#fbfaf8"></b>fbfaf8</span></td>
+          </tr>
+          <tr>
+            <td class="role">light accent</td>
+            <td><span class="hex"><b style="background:#3b7dd8"></b>3b7dd8</span></td>
+            <td><span class="hex"><b style="background:#7d4bc6"></b>7d4bc6</span></td>
+            <td><span class="hex"><b style="background:#005f87"></b>005f87 orb</span></td>
+            <td><span class="hex"><b style="background:#0e7c72"></b>0e7c72</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="mock-caption">Dark values. OpenCode and myagent-today share a row because they are the same palette; the orb is the only divergence, and it flips hue family between polarities (azure on dark, teal on light).</p>
+  </section>
+
+  <section id="proposal">
+    <div class="sec-head">
+      <h2>The direction: quiet chassis, one accent</h2>
+      <span class="sec-num">03 / proposal</span>
+    </div>
+
+    <p class="lede" style="margin-bottom:34px">OpenCode owns the <em>spatial</em> answer &mdash; a centered measure, one object, no navigation furniture. Grok owns the <em>state</em> answer &mdash; chrome exists only to show focus. myagent owns the <em>identity</em> answer &mdash; teal. Take one from each and delete everything else.</p>
+
+    <div class="principles">
+      <div class="principle">
+        <span class="n">principle 01</span>
+        <h3>No box at rest</h3>
+        <p>A prompt has a hairline top and bottom rule, no sides. On focus the rules turn teal and a caret appears. <em>Nothing on the home screen is a rectangle until you are in it.</em></p>
+      </div>
+      <div class="principle">
+        <span class="n">principle 02</span>
+        <h3>One accent, three uses</h3>
+        <p>Teal appears at exactly three sites: the prompt caret, the focused rule, and the spinner. <em>If teal shows up a fourth time, one of the other three was redundant.</em></p>
+      </div>
+      <div class="principle">
+        <span class="n">principle 03</span>
+        <h3>Three vertical facts</h3>
+        <p>Home answers three questions and stops: what this is, where to type, how to leave. <em>The five-row menu becomes one hint line; <code>/help</code> holds the rest.</em></p>
+      </div>
+      <div class="principle">
+        <span class="n">principle 04</span>
+        <h3>Seventy-five, then stop</h3>
+        <p>Every composition centers inside a 75-column measure with two columns of gutter. <em>On a 200-column terminal the app should look centered, not stretched.</em></p>
+      </div>
+      <div class="principle">
+        <span class="n">principle 05</span>
+        <h3>Warm neutral, not pure</h3>
+        <p><code>#0a0a0a</code> and <code>#ffffff</code> read as an unstyled default. A warm chassis (<code>#0e0e0d</code> / <code>#fbfaf8</code>) reads as a decision, and stops light mode from looking like another product.</p>
+      </div>
+      <div class="principle">
+        <span class="n">principle 06</span>
+        <h3>Hints appear late</h3>
+        <p>Status line and key hints fade in when the composer takes focus, and stay out of the idle screen. <em>Chrome is earned by interaction, not printed at startup.</em></p>
+      </div>
+    </div>
+  </section>
+
+  <section id="mock">
+    <div class="sec-head">
+      <h2>Homepage, proposed</h2>
+      <span class="sec-num">04 / mock</span>
+    </div>
+
+    <div class="controls">
+      <button class="toggle" id="btn-idle" aria-pressed="false">idle</button>
+      <button class="toggle" id="btn-focused" aria-pressed="true">focused</button>
+      <span class="spacer"></span>
+      <button class="toggle" id="btn-polarity" aria-pressed="false">light polarity</button>
+    </div>
+
+    <div class="mock" data-v="proposed" id="mock-main" data-state="focused">
+      <div class="chrome"><i></i><i></i><i></i><span>myagent</span></div>
+      <div class="body">
+        <div class="measure">
+        <div class="home-mark">my<span class="accent">agent</span></div>
+        <div class="home-sub">v0.4 · agent, not chatbot</div>
+        <div class="big-prompt">
+          <span class="cue">❯</span>
+          <span class="placeholder">Ask anything, or type / for commands</span>
+          <span class="caret"></span>
+        </div>
+        <div class="big-context">
+          <span>sonnet-4.6 · build</span>
+          <span>0% ctx</span>
+        </div>
+        <div class="big-hints">
+          <span><kbd>ctrl+p</kbd> commands</span>
+          <span><kbd>shift+tab</kbd> mode</span>
+          <span><kbd>ctrl+c</kbd> quit</span>
+        </div>
+        <div class="big-status">
+          <span>~/code/myagent</span>
+          <span>main · 2 files</span>
+        </div>
+        </div>
+      </div>
+    </div>
+    <p class="mock-caption">Toggle idle / focused to see the whole mechanic: at rest the screen is a mark, a rule and a hint; on focus the rule turns teal, a caret blinks, and the model and status lines fade in.</p>
+
+    <div class="split" style="margin-top:44px">
+      <div>
+        <div class="pane" data-v="proposed" style="margin-bottom:0">
+          <div class="pane-bar"><i></i><i></i><i></i><span class="pane-name">one session turn</span></div>
+          <div class="screen">
+            <div class="turn">
+              <div class="turn-user">Rename the theme file and make the teal accent the only tinted token.</div>
+              <div class="turn-tool"><span class="glyph">●</span><span>Read</span><span class="faint">internal/tui/theme.go</span></div>
+              <div class="turn-rail">chassis is a warm neutral ramp; accents are separate tokens</div>
+              <div class="turn-tool"><span class="glyph" style="color:var(--p-warn)">◐</span><span>Edit</span><span class="faint">internal/tui/theme.go</span></div>
+              <div class="turn-tool"><span class="glyph ok">●</span><span>Ran</span><span class="faint">go build ./internal/tui</span></div>
+            </div>
+          </div>
+        </div>
+        <p class="mock-caption">User turn: teal hairline and a tinted surface, no bubble. Tool rows: one line, a status glyph, no frame.</p>
+      </div>
+
+      <div>
+        <ul class="anatomy">
+          <li><b>1</b><span><em>Mark, one line.</em> <span>No height-dependent braille tower &mdash; the current art drops from full to compact to absent at 26 and 22 rows, so the identity disappears on short terminals.</span></span></li>
+          <li><b>2</b><span><em>One subtitle.</em> <span>Version and posture in faint. Replaces the title row plus the five-row menu.</span></span></li>
+          <li><b>3</b><span><em>Prompt rules.</em> <span>Hairline above and below, teal on focus. The <code>❯</code> cue lives at full strength only when focused.</span></span></li>
+          <li><b>4</b><span><em>Context line.</em> <span>Model, mode and context percentage, right-aligned, revealed on focus.</span></span></li>
+          <li><b>5</b><span><em>Three hints, maximum.</em> <span>The bindings used most; <code>/help</code> is the fourth and it is not printed.</span></span></li>
+          <li><b>6</b><span><em>Status edge.</em> <span>Path, branch and dirty count behind a top hairline, only once a session exists.</span></span></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <p>Read from the vendored sources, not from screenshots:</p>
+    <ul>
+      <li>opencode/packages/tui/src/theme/assets/v2/opencode.json &mdash; neutral steps, accent, feedback</li>
+      <li>opencode/packages/tui/src/routes/home.tsx &mdash; padding 2, maxWidth 75, logo &rarr; prompt &rarr; footer</li>
+      <li>grok-build/&hellip;/theme/groknight.rs &middot; grokday.rs &mdash; gray ramp, accent set, prompt border at rest and focused</li>
+      <li>internal/tui/theme.go &middot; internal/tui/themes.json &middot; internal/tui/welcome.go &mdash; current tokens, orb, menu</li>
+    </ul>
+    <p style="margin-top:18px" class="small">The proposed values are a starting point for a token file, not a claim about how they render in a real terminal.</p>
+  </footer>
+
+</div>
+
+<script>
+  (function () {
+    var root = document.documentElement;
+    var mock = document.getElementById('mock-main');
+    var idle = document.getElementById('btn-idle');
+    var focused = document.getElementById('btn-focused');
+    var polarity = document.getElementById('btn-polarity');
+
+    function setState(state) {
+      mock.dataset.state = state;
+      idle.setAttribute('aria-pressed', String(state === 'idle'));
+      focused.setAttribute('aria-pressed', String(state === 'focused'));
+    }
+
+    idle.addEventListener('click', function () { setState('idle'); });
+    focused.addEventListener('click', function () { setState('focused'); });
+
+    polarity.addEventListener('click', function () {
+      var light = root.dataset.panes === 'light';
+      root.dataset.panes = light ? 'dark' : 'light';
+      polarity.setAttribute('aria-pressed', String(!light));
+      polarity.textContent = light ? 'light polarity' : 'dark polarity';
+    });
+  })();
+</script>
+</body>
+</html>

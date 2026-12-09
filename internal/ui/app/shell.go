@@ -627,9 +627,16 @@ func (s *Shell) Layout(r kit.Rect) {
 	y := body.Y
 	if welcome {
 		x = body.X + (body.W-width)/2
-		// The menu overlays the welcome art, so the centered group ignores
-		// its rows and the composer stays put when the menu opens.
-		y += max(0, (body.H-m.footerH-m.transcriptH-m.dockH-m.composerGapH-m.composerH)/2)
+		// The menu overlays the welcome art, so the group ignores its rows and
+		// the composer stays put when the menu opens.
+		slack := max(0, body.H-m.footerH-m.transcriptH-m.dockH-m.composerGapH-m.composerH)
+		if s.hostComposerPlace() == "bottom" {
+			// A pinned composer sits above the status line, so the whole group
+			// collects the leftover rows above it instead of splitting them.
+			y += slack
+		} else {
+			y += slack / 2
+		}
 	}
 	s.scroll.Layout(kit.Rect{X: x, Y: y, W: width, H: m.transcriptH})
 	// Keep the separating row outside the scroll viewport so a trailing user
@@ -673,6 +680,15 @@ func (s *Shell) Layout(r kit.Rect) {
 		}
 	}
 	s.layoutDirty = false
+}
+
+// hostComposerPlace reports the empty-session composer placement. Hosts that
+// predate the setting keep the centred default.
+func (s *Shell) hostComposerPlace() string {
+	if host, ok := s.host.(interface{ KitComposerPlace() string }); ok {
+		return host.KitComposerPlace()
+	}
+	return "center"
 }
 
 // NeedsLayout reports staged scroll content, a composer/chrome height change,

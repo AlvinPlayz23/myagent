@@ -8,7 +8,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -271,6 +270,13 @@ func (m *model) KitTranscriptRev() int { return m.transcript.rev }
 // KitShowWelcome reports the transient empty-session state.
 func (m *model) KitShowWelcome() bool { return m.showWelcome() }
 
+// KitComposerPlace reports where the composer sits on the empty-session screen.
+// The shell reads it through an optional interface, so hosts that predate the
+// setting keep the centred default.
+func (m *model) KitComposerPlace() string {
+	return string(normalizeComposerPlace(string(m.composerPlace)))
+}
+
 // KitWelcomeRev lets the retained shell repaint animation frames without
 // pretending the transcript changed.
 func (m *model) KitWelcomeRev() int {
@@ -404,8 +410,25 @@ func (m *model) KitComposerHeight() int { return m.composerHeight() }
 func (m *model) KitComposerEmpty() bool { return m.input.Value() == "" }
 
 // KitComposerRev reports composer/content revision for the kit shell's dirty
-// tracking. Idle ticks do not bump it; key and paste events do.
+// tracking. Idle ticks do not bump it; key and paste events do, as does any
+// change to the state the composer chrome paints (model, effort, profile,
+// prompt style, theme) — see Update.
 func (m *model) KitComposerRev() int { return m.kitComposerRev }
+
+// composerSignature concatenates the model state that the composer's label row
+// and chrome depend on. Update compares it across each message batch so a model
+// switch (or effort/profile/style change) repaints the composer immediately
+// instead of waiting for the next keystroke to bump kitComposerRev. Values are
+// newline-separated so adjacent fields cannot alias.
+func (m *model) composerSignature() string {
+	return strings.Join([]string{
+		m.modelID,
+		m.effortLabel(),
+		m.activeProfile,
+		string(m.promptStyle),
+		m.themeName,
+	}, "\n")
+}
 
 // KitKey feeds a key through the legacy onKey path and returns its command.
 func (m *model) KitKey(ev tea.KeyPressMsg) tea.Cmd {
@@ -623,9 +646,9 @@ func (m *model) renderComposerAt(width int) string {
 		if width < 44 {
 			padding = 1
 		}
-		surface := lipgloss.NewStyle().Background(t.Background.Raised.Base.Color()).Foreground(t.Text.Base.Color())
-		accent := lipgloss.NewStyle().Foreground(t.Agent(0).Color())
-		muted := lipgloss.NewStyle().Foreground(t.Text.Muted.Color())
+		surface := m.th.composerSurface
+		accent := m.th.composerAccent
+		muted := m.th.composerMuted
 		contentW := max(0, width-1)
 		innerW := max(0, contentW-2*padding)
 		row := func(text string) string {
@@ -647,7 +670,7 @@ func (m *model) renderComposerAt(width int) string {
 			label += surface.Render("  ") + muted.Background(t.Background.Raised.Base.Color()).Render(effort)
 		}
 		lines = append(lines, row(""), row(label))
-		cap := accent.Render("╹") + lipgloss.NewStyle().Foreground(t.Background.Raised.Base.Color()).Render(strings.Repeat("▀", contentW))
+		cap := accent.Render("╹") + m.th.composerFill.Render(strings.Repeat("▀", contentW))
 		lines = append(lines, cap)
 		return strings.Join(lines, "\n")
 	}

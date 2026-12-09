@@ -3,7 +3,6 @@ package tui
 import (
 	"os/exec"
 	"runtime"
-	"strings"
 
 	"github.com/charmbracelet/x/ansi"
 	"github.com/clipperhouse/displaywidth"
@@ -52,31 +51,6 @@ func openURL(url string) error {
 		return nil
 	}
 	return cmd.Start()
-}
-
-// blockLineAt maps a transcript content row to its owning block and rendered
-// line text, mirroring transcript.render's layout (one blank row between
-// blocks, hidden thinking blocks omitted). It reports false for rows outside
-// every block.
-func (t *transcript) blockLineAt(row, width int) (*block, string, bool) {
-	line := 0
-	first := true
-	for _, b := range t.blocks {
-		if b.kind == blockThinking && !t.showThinking {
-			continue
-		}
-		if !first {
-			line++ // blank separator row between blocks
-		}
-		first = false
-		rendered := t.renderBlock(b, width)
-		lines := strings.Split(rendered, "\n")
-		if row >= line && row < line+len(lines) {
-			return b, lines[row-line], true
-		}
-		line += len(lines)
-	}
-	return nil, "", false
 }
 
 // ctrlClickURL handles a Ctrl+click on the transcript: if the clicked cell

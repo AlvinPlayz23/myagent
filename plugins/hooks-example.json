@@ -1,0 +1,20 @@
+{
+  "hooks": [
+    {
+      "name": "protect-env",
+      "description": "Block reads and shell access to .env files",
+      "event": "tool.before",
+      "tools": ["read", "bash"],
+      "command": "python \"$HOME/.myagent/hooks/protect_env.py\"",
+      "timeoutMs": 3000,
+      "onError": "deny"
+    },
+    {
+      "name": "notify-done",
+      "description": "Print a one-line summary when a run finishes",
+      "event": "session.end",
+      "command": "python \"$HOME/.myagent/hooks/notify_done.py\"",
+      "timeoutMs": 5000
+    }
+  ]
+}

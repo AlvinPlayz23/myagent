@@ -6,7 +6,7 @@ package tui
 // working directory at the bottom edge.
 //
 // Two surfaces share this file:
-//   - welcomeDefault: a six-row block wordmark with one hint line (and, in the
+//   - welcomeDefault: a two-tone block wordmark with one hint line (and, in the
 //     legacy shell, the full text menu). No braille art, so it works on every
 //     terminal.
 //   - welcomeMyagent: the same centered hierarchy with a tiered myagent mark.
@@ -476,12 +476,12 @@ func (m *model) renderMyagentStacked(vh int, compact bool) string {
 }
 
 // homeWordmarkRows picks the widest mark the home region can show: the
-// six-row block wordmark, the two-row block banner, or the plain name. It
-// returns nil when the region is too small for any mark.
+// two-tone wordmark, the two-row block banner, or the plain name. It returns
+// nil when the region is too small for any mark.
 func (m *model) homeWordmarkRows(width, height int) []string {
 	switch {
-	case width >= homeMarkWidth() && height >= len(homeWordmarkArt):
-		rows := m.blockWordmark()
+	case width >= homeMarkWidth() && height >= len(homeLogoLeft):
+		rows := m.homeMarkRows()
 		for i, line := range rows {
 			rows[i] = centerLine(line, width)
 		}
@@ -539,31 +539,105 @@ func trimToHeight(rows []string, height int) []string {
 	return rows
 }
 
-// homeWordmarkArt is the startup wordmark: MYAGENT set in a six-row block face.
-// Every glyph is a seven-cell grid of full blocks, joined by a one-cell gap, for
-// a 55-cell mark that fits the 75-cell home column and still clears an 80-column
-// terminal. Strokes are two cells wide so the letters read as solid cuboids
-// rather than a staircase: no half blocks, no diagonal cuts, one uniform cap
-// height across the word.
-var homeWordmarkArt = [6]string{
-	"██   ██ ██   ██  █████   ██████ ███████ ██   ██ ███████",
-	"███ ███ ██   ██ ██   ██ ██   ██ ██      ███  ██   ███  ",
-	"███████ ███ ███ ██   ██ ██      ██████  ████ ██   ███  ",
-	"██ █ ██  █████  ███████ ██ ████ ██      ██ ████   ███  ",
-	"██   ██   ███   ██   ██ ██   ██ ██      ██  ███   ███  ",
-	"██   ██   ███   ██   ██  ██████ ███████ ██   ██   ███  ",
+// homeLogoLeft and homeLogoRight are the two halves of the default startup
+// mark, drawn in OpenCode's block idiom (opencode/packages/tui/src/logo.ts):
+// three-row block letters on a shared baseline, with y and g hanging two rows
+// below it, spelling the product name as a muted leading word beside a bright
+// trailing word, so the mark reads as the name without a separate text title.
+// The glyphs encode shading as punctuation; renderHomeLogoLine paints it:
+//
+//	_  space on the shadow fill     ^  half block on the shadow fill
+//	~  half block in the shadow     ,  lower half block in the shadow
+//
+// The shade is 25% of each word's color mixed into the background, which fills
+// the counters and baselines softly instead of leaving hard hollows. Rows are
+// padded to a shared width by homeArtRows, so narrow rows never shift the block.
+var (
+	homeLogoLeft = []string{
+		"█▀▄▀█ █__█",
+		"█_█_█ █__█",
+		"▀~▀~▀ ▀▀▀█",
+		"      ▀▀▀▀",
+	}
+	homeLogoRight = []string{
+		"█▀▀█ █▀▀█ █▀▀█ █▀▀▄ █  ",
+		"█__█ █__█ █^^^ █__█ █▀",
+		"▀▀▀▀ ▀▀▀█ ▀▀▀▀ ▀~~▀ ▀▀▀",
+		"     ▀▀▀▀",
+	}
+)
+
+// homeLogoWordGap is the gap between the muted and bright words.
+const homeLogoWordGap = 2
+
+// homeLogoShade is how much of the glyph color is mixed into the background for
+// the soft fill inside the letters (OpenCode's tint(background, fg, 0.25)).
+const homeLogoShade = 0.25
+
+// homeMarkWidth is the full mark's width in terminal cells.
+func homeMarkWidth() int {
+	left, right := homeArtRows(homeLogoLeft), homeArtRows(homeLogoRight)
+	return lipgloss.Width(left[0]) + homeLogoWordGap + lipgloss.Width(right[0])
 }
 
-// homeMarkWidth is the wordmark's width in terminal cells.
-func homeMarkWidth() int { return lipgloss.Width(homeWordmarkArt[0]) }
+// homeArtRows right-pads every row to the widest one. Centering rows of
+// different widths individually would shift the narrow ones right and shear the
+// block; a shared width keeps the stems aligned.
+func homeArtRows(art []string) []string {
+	w := 0
+	for _, row := range art {
+		if n := lipgloss.Width(row); n > w {
+			w = n
+		}
+	}
+	rows := make([]string, len(art))
+	for i, row := range art {
+		rows[i] = row + strings.Repeat(" ", w-lipgloss.Width(row))
+	}
+	return rows
+}
 
-// blockWordmark paints the home art in the primary text color, one row per
-// entry. The rows already share a width, so centering them keeps the stems
-// aligned instead of smearing the silhouette.
-func (m *model) blockWordmark() []string {
-	rows := make([]string, 0, len(homeWordmarkArt))
-	for _, row := range homeWordmarkArt {
-		rows = append(rows, m.th.textPrimary.Render(row))
+// renderHomeLogoLine paints one art row with OpenCode's shadow legend. fg is the
+// word's color, shadow its 25% fill; bold marks the bright trailing word.
+func renderHomeLogoLine(line string, fg, shadow Token, bold bool) string {
+	glyph := lipgloss.NewStyle().Foreground(fg.Color())
+	fill := lipgloss.NewStyle().Foreground(fg.Color()).Background(shadow.Color())
+	if bold {
+		glyph = glyph.Bold(true)
+		fill = fill.Bold(true)
+	}
+	shade := lipgloss.NewStyle().Foreground(shadow.Color())
+	var sb strings.Builder
+	for _, r := range line {
+		switch r {
+		case '_':
+			sb.WriteString(fill.Render(" "))
+		case '^':
+			sb.WriteString(fill.Render("▀"))
+		case '~':
+			sb.WriteString(shade.Render("▀"))
+		case ',':
+			sb.WriteString(shade.Render("▄"))
+		default:
+			sb.WriteString(glyph.Render(string(r)))
+		}
+	}
+	return sb.String()
+}
+
+// homeMarkRows paints the two-tone startup mark: muted "my" beside a bold
+// "agent", each word carrying its own shadow shade derived from its color.
+func (m *model) homeMarkRows() []string {
+	tokens := m.th.tokens
+	leftFg, rightFg := tokens.Text.Muted, tokens.Text.Base
+	leftShadow := Tint(tokens.Background.Base, leftFg, homeLogoShade)
+	rightShadow := Tint(tokens.Background.Base, rightFg, homeLogoShade)
+	left, right := homeArtRows(homeLogoLeft), homeArtRows(homeLogoRight)
+	gap := strings.Repeat(" ", homeLogoWordGap)
+	rows := make([]string, len(left))
+	for i := range left {
+		rows[i] = renderHomeLogoLine(left[i], leftFg, leftShadow, false) +
+			gap + renderHomeLogoLine(right[i], rightFg, rightShadow, true)
 	}
 	return rows
 }

@@ -20,14 +20,14 @@ type toolRenderer struct {
 }
 
 var genericTool = toolRenderer{
-	icon:   "✓",
+	icon:   "●",
 	header: toolHeaderParts,
 	meta:   func(t *transcript, b *block) string { return t.toolMetaLine(b) },
 	body:   genericToolBody,
 }
 
 var readTool = toolRenderer{
-	icon:   "→",
+	icon:   "●",
 	header: toolHeaderParts,
 	meta: func(t *transcript, b *block) string {
 		var extra []string
@@ -45,39 +45,28 @@ var readTool = toolRenderer{
 }
 
 var writeTool = toolRenderer{
-	icon:   "←",
+	icon:   "●",
 	header: toolHeaderParts,
 	meta:   diffMeta(true),
 	body:   genericToolBody,
 }
 
 var editTool = toolRenderer{
-	icon:   "←",
+	icon:   "●",
 	header: toolHeaderParts,
 	meta:   diffMeta(false),
 	body:   genericToolBody,
 }
 
 var bashTool = toolRenderer{
-	icon: "$",
-	header: func(b *block) (name, target string) {
-		cmd := toolArg(b.toolArgs, "command")
-		if cmd == "" {
-			cmd = toolArg(b.toolArgs, "cmd")
-		}
-		// Pending and failed rows keep the explicit prompt; on success the
-		// glyph itself is the prompt, so the command is not prefixed twice.
-		if !b.toolDone || b.toolErr {
-			return "$", firstLine(cmd)
-		}
-		return "", firstLine(cmd)
-	},
-	meta: func(t *transcript, b *block) string { return t.toolMetaLine(b) },
-	body: bashToolBody,
+	icon:   "●",
+	header: toolHeaderParts,
+	meta:   func(t *transcript, b *block) string { return t.toolMetaLine(b) },
+	body:   bashToolBody,
 }
 
 var webSearchTool = toolRenderer{
-	icon:   "⌕",
+	icon:   "●",
 	header: toolHeaderParts,
 	meta: func(t *transcript, b *block) string {
 		return t.toolMetaWith(b, []string{fmt.Sprintf("%d results", len(webSearchHits(b.toolOutput)))})
@@ -86,7 +75,7 @@ var webSearchTool = toolRenderer{
 }
 
 var subagentTool = toolRenderer{
-	icon:   "◆",
+	icon:   "●",
 	header: toolHeaderParts,
 	meta: func(t *transcript, b *block) string {
 		var extra []string
@@ -122,26 +111,6 @@ func toolRendererFor(name string) toolRenderer {
 // toolGlyph is the canonical success glyph of a tool, shared by standalone
 // headers and grouped subrows.
 func toolGlyph(name string) string { return toolRendererFor(name).icon }
-
-// toolMotionFrames gives each built-in tool its own running animation. The
-// first frame is a visual cousin of its static glyph so the icon keeps its
-// meaning while it moves. Unknown tools keep the braille cycle.
-func toolMotionFrames(name string) []string {
-	switch name {
-	case "read":
-		return []string{"→", "⇢", "⟶", "⇢"}
-	case "write", "edit":
-		return []string{"←", "⇠", "⟵", "⇠"}
-	case "bash":
-		return []string{"›", "»", "›", "»"}
-	case "websearch":
-		return []string{"⌕", "◔", "⌕", "◑"}
-	case "subagent":
-		return []string{"◆", "◇", "◆", "◇"}
-	default:
-		return toolAnimFrames
-	}
-}
 
 // renderToolGroup renders a contiguous run of tool calls as one summary. The
 // header carries the spinner while any member is running and lists the tool
@@ -180,11 +149,11 @@ func (t *transcript) renderToolGroup(group *toolGroup, width int) string {
 	var sb strings.Builder
 	sb.WriteString("   ")
 	if running {
-		sb.WriteString(t.th.toolPending.Render(t.animationGlyph() + " "))
+		sb.WriteString(t.th.toolPending.Bold(true).Render(t.animationGlyph() + " "))
 	}
 	names := make([]string, 0, len(order))
 	for _, name := range order {
-		label := toolGlyph(name) + " " + name
+		label := toolGlyph(name) + " " + toolDisplayName(name)
 		if counts[name].count > 1 {
 			label += fmt.Sprintf(" ×%d", counts[name].count)
 		}
@@ -203,16 +172,18 @@ func (t *transcript) renderToolGroup(group *toolGroup, width int) string {
 		sb.WriteString(t.th.muted.Render(indentLines(wrapped[i], toolContentIndent+2)))
 	}
 
+	// Subrows carry the tool wording only: the header's marker already says
+	// the run is done, so a second dot per row is noise. A pending kind still
+	// gets the spinner, which is fresh information.
 	for i, name := range order {
 		leader := "├"
 		if i == len(order)-1 {
 			leader = "└"
 		}
-		glyph := toolGlyph(name)
+		label := groupSubrowLabel(counts[name].first, counts[name].count)
 		if counts[name].pending && t.animations {
-			glyph = t.animationGlyphFor(name)
+			label = t.animationGlyphFor(name) + " " + label
 		}
-		label := glyph + " " + groupSubrowLabel(counts[name].first, counts[name].count)
 		sb.WriteByte('\n')
 		sb.WriteString(t.th.muted.Render(indentLines(wrapPlain(leader+" "+label, max(1, width-toolContentIndent)), toolContentIndent)))
 	}
@@ -220,24 +191,14 @@ func (t *transcript) renderToolGroup(group *toolGroup, width int) string {
 }
 
 // groupSubrowLabel summarizes one tool kind in a group: reads collapse to a
-// file count, repeats to a ×N suffix, and a single bash call keeps its prompt
-// wording ("ran bash <cmd>").
+// file count, repeats to a ×N suffix, and a bash call keeps its command.
 func groupSubrowLabel(b *block, count int) string {
 	if b.toolName == "read" {
-		return fmt.Sprintf("read %d files", count)
+		return fmt.Sprintf("Read %d files", count)
 	}
 	name, target := toolRendererFor(b.toolName).header(b)
 	if name == "" {
-		name = b.toolName
-	}
-	if b.toolName == "bash" {
-		if count > 1 {
-			return fmt.Sprintf("ran bash ×%d", count)
-		}
-		if target != "" {
-			return "ran bash " + target
-		}
-		return "ran bash"
+		name = toolDisplayName(b.toolName)
 	}
 	if count > 1 {
 		return fmt.Sprintf("%s ×%d", name, count)

@@ -50,6 +50,15 @@ func padBetween(left, right string, width int) string {
 	return left + strings.Repeat(" ", gap) + right
 }
 
+// pluralS is the empty suffix for one and "s" for everything else, so labels
+// read "1 session" and "6 sessions".
+func pluralS(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
 // centerLine horizontally centers styled terminal text without counting ANSI
 // escape sequences as visible cells.
 func centerLine(text string, width int) string {

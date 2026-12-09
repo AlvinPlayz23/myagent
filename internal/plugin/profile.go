@@ -39,32 +39,44 @@ func CompileDeny(patterns []string) (func(command string) error, error) {
 // WrapDeny installs the deny check on the bash tool and every ShellTool in
 // the registry. It returns a new registry (base order preserved); the input
 // registry is not mutated.
+//
+// The deny check is installed *inside* any hook wrapper. That ordering is a
+// security requirement: a tool.before hook may rewrite args, so the deny check
+// must see the arguments that will actually execute. Wrapping the other way
+// round would let a hook smuggle a denied command past the profile deny list.
 func WrapDeny(base *tools.Registry, deny func(command string) error) *tools.Registry {
 	if deny == nil || base == nil {
 		return base
 	}
 	out := make([]tools.Tool, 0, len(base.All()))
 	for _, t := range base.All() {
-		switch st := t.(type) {
-		case *tools.BashTool:
-			out = append(out, &denyBashTool{inner: st, deny: deny})
-		case *ShellTool:
-			cp := *st
-			prev := cp.denyFn
-			cp.denyFn = func(cmd string) error {
-				if prev != nil {
-					if err := prev(cmd); err != nil {
-						return err
-					}
-				}
-				return deny(cmd)
-			}
-			out = append(out, &cp)
-		default:
-			out = append(out, t)
-		}
+		out = append(out, wrapDenyTool(t, deny))
 	}
 	return tools.NewRegistry(out...)
+}
+
+// wrapDenyTool wraps one tool, pushing the deny check beneath a hook wrapper.
+func wrapDenyTool(t tools.Tool, deny func(command string) error) tools.Tool {
+	switch st := t.(type) {
+	case *tools.BashTool:
+		return &denyBashTool{inner: st, deny: deny}
+	case *ShellTool:
+		cp := *st
+		prev := cp.denyFn
+		cp.denyFn = func(cmd string) error {
+			if prev != nil {
+				if err := prev(cmd); err != nil {
+					return err
+				}
+			}
+			return deny(cmd)
+		}
+		return &cp
+	case *hookTool:
+		return st.withInner(wrapDenyTool(st.inner, deny))
+	default:
+		return t
+	}
 }
 
 // denyBashTool wraps *tools.BashTool with a pre-exec deny check on the

@@ -207,24 +207,15 @@ func (m *model) kitSessionPicker() KitPickerState {
 	state := KitPickerState{
 		Kind:         "sessions",
 		Mode:         KitPickerList,
-		Title:        "Resume session",
+		Title:        m.sessionPickerTitleShort(),
 		Hint:         "↑/↓ select, enter resume",
 		ConfirmLabel: "resume",
 	}
-	current := len(m.sessions.items) > 0 && m.sessions.currentID != "" &&
-		m.sessions.items[0].ID == m.sessions.currentID
-	if current {
-		state.Items = append(state.Items, kitSessionItem(m.sessions.items[0], true))
-		if len(m.sessions.items) > 1 {
-			state.Items = append(state.Items, KitPickerItem{Title: "History", Header: true})
-		}
-	}
-	first := 0
-	if current {
-		first = 1
-	}
-	for i := first; i < len(m.sessions.items); i++ {
-		state.Items = append(state.Items, kitSessionItem(m.sessions.items[i], false))
+	// One flat, newest-first list: the session in use is a row like any other,
+	// flagged in its meta column rather than pinned above a divider.
+	for _, info := range m.sessions.items {
+		current := info.ID != "" && info.ID == m.sessions.currentID
+		state.Items = append(state.Items, kitSessionItem(info, current, m.sessions.allDirs))
 	}
 	if info, ok := m.sessions.selected(); ok {
 		state.SelectedID = info.ID
@@ -232,7 +223,7 @@ func (m *model) kitSessionPicker() KitPickerState {
 	return state
 }
 
-func kitSessionItem(info session.Info, current bool) KitPickerItem {
+func kitSessionItem(info session.Info, current, allDirs bool) KitPickerItem {
 	title := info.Title
 	if title == "" {
 		title = info.Preview
@@ -240,18 +231,18 @@ func kitSessionItem(info session.Info, current bool) KitPickerItem {
 	if title == "" {
 		title = "(no messages)"
 	}
-	id := info.ID
-	if len(id) > 8 {
-		id = id[:8]
-	}
-	line := title
-	description := fmt.Sprintf("%s · %s", info.Modified.Local().Format("Jan 02 15:04"), id)
-	footer := ""
+	meta := make([]string, 0, 4)
 	if current {
-		line = "● CURRENT  " + line
-		footer = "current"
+		meta = append(meta, "● current")
 	}
-	return KitPickerItem{ID: info.ID, Title: line, Desc: description, Footer: footer}
+	meta = append(meta, sessionWhen(info.Modified))
+	if info.MessageCount > 0 {
+		meta = append(meta, fmt.Sprintf("%d msg%s", info.MessageCount, pluralS(info.MessageCount)))
+	}
+	if allDirs && info.Cwd != "" {
+		meta = append(meta, collapseHome(info.Cwd))
+	}
+	return KitPickerItem{ID: info.ID, Title: title, Footer: strings.Join(meta, " · ")}
 }
 
 func (m *model) kitEffortPicker() KitPickerState {
@@ -311,6 +302,9 @@ func (m *model) kitCustomizePicker() KitPickerState {
 	}
 	group := customizeGroups[m.customize.group]
 	state.Title = "Customize › " + group.label
+	if m.customize.level == 2 {
+		state.Title += " › Composer"
+	}
 	state.Hint = "↑/↓ select, enter save, ← back"
 	state.ConfirmLabel = "save"
 	state.SelectedID = "choice:" + strconv.Itoa(m.customize.sel)
@@ -606,6 +600,10 @@ func (m *model) KitPickerCancel() tea.Cmd {
 		m.statusMsg = "Effort selection cancelled."
 		m.updateLayout()
 	case "customize":
+		if m.customize.level == 2 {
+			m.customize.backFromComposerPlace()
+			return nil
+		}
 		if m.customize.level == 1 {
 			m.restoreCustomizePreview()
 			m.customize.backToGroups()
