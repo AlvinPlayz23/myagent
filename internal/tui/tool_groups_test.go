@@ -127,7 +127,7 @@ func TestPendingJoinsGroupButFailedStaysSeparate(t *testing.T) {
 	for _, want := range []string{
 		"   " + toolAnimFrames[0] + " ● Read ×2 · ● Ran",
 		"   └ Ran go test ./...",
-		"   ✗ Ran false",
+		"   ● Ran false",
 		"boom",
 		"   ● Read ×2",
 	} {

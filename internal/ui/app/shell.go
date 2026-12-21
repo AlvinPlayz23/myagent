@@ -59,10 +59,15 @@ type Shell struct {
 	footerH   int
 	bodyRect  kit.Rect
 	composerR kit.Rect
-	footerR   kit.Rect
-	todoR     kit.Rect
-	jumpR     kit.Rect
-	sideR     kit.Rect
+	// composerDragging is true between a composer press and its release;
+	// the shell forwards out-of-block motion/release to the composer so
+	// the prompt selection extends past the block edges instead of
+	// leaking into a transcript selection.
+	composerDragging bool
+	footerR          kit.Rect
+	todoR            kit.Rect
+	jumpR            kit.Rect
+	sideR            kit.Rect
 
 	// S4 picker bridge (kit mode only; the legacy flow is untouched).
 	picker               *kit.DialogSelect
@@ -224,11 +229,33 @@ func (s *Shell) Key(ev tea.KeyPressMsg) bool {
 }
 
 // Mouse routes through Root first so block widgets own their rows, chrome owns
-// its bands, and an open dialog gates every lower-band hit. Only events that
-// miss every widget fall through to the shell's content-coordinate handler.
+// its bands, and an open dialog gates every lower-band hit. While a composer
+// drag is active, motion/release never reaches the transcript: the composer
+// widget owns them (block-relative, possibly outside its bounds) so the drag
+// extends the prompt selection instead of starting a transcript selection.
+// Only events that miss every widget fall through to the shell's
+// content-coordinate handler.
 func (s *Shell) Mouse(ev tea.MouseMsg) bool {
 	if ev == nil {
 		return false
+	}
+	if s.composerDragging {
+		switch msg := ev.(type) {
+		case tea.MouseMotionMsg:
+			if msg.Mouse().Button != tea.MouseLeft {
+				return false
+			}
+			row, col := s.composerPoint(msg.X, msg.Y)
+			s.emit(s.host.KitComposerMouseMotion(row, col))
+			return true
+		case tea.MouseReleaseMsg:
+			s.composerDragging = false
+			row, col := s.composerPoint(msg.X, msg.Y)
+			s.emit(s.host.KitComposerMouseRelease(row, col))
+			return true
+		default:
+			return false
+		}
 	}
 	if m, ok := ev.(tea.MouseMotionMsg); ok {
 		if s.toasts.Active() {
@@ -256,7 +283,10 @@ func (s *Shell) Mouse(ev tea.MouseMsg) bool {
 		if msg.Button != tea.MouseLeft {
 			return false
 		}
-		if s.composerR.Contains(m.X, m.Y) || s.footerR.Contains(m.X, m.Y) {
+		// The composer widget owns its presses (focus + prompt selection);
+		// reaching here means the press missed every widget, so only the
+		// footer still needs the focus-only fallback.
+		if s.footerR.Contains(m.X, m.Y) {
 			s.root.Focus.Focus(s.composer.FocusTarget().ID)
 			return true
 		}
@@ -282,6 +312,13 @@ func (s *Shell) Mouse(ev tea.MouseMsg) bool {
 	}
 	s.markBlocksDirty()
 	return true
+}
+
+// composerPoint converts a screen cell into composer-block coordinates.
+// Rows/cols outside the block stay signed so the model clamps to the
+// nearest text edge.
+func (s *Shell) composerPoint(x, y int) (row, col int) {
+	return y - s.composerR.Y, x - s.composerR.X
 }
 
 // inScroll reports whether a screen cell is inside the transcript viewport.

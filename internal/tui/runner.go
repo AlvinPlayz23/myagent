@@ -137,8 +137,20 @@ func (r *runner) run(ctx context.Context, generation uint64, action func(*agent.
 			select {
 			case r.events <- runnerEvent{ev: &ev, generation: generation}:
 				return nil
+			default:
+			}
+			// The run was cancelled while this event was being delivered. If
+			// the event was already persisted above, reporting the cancel as
+			// an emit failure would make the loop drop it from history while
+			// the session file keeps it — the divergence behind orphaned
+			// tool results on the next request. The loop terminates the run
+			// itself on cancellation, so accept the event and let the UI
+			// shed the stale frame (generation guard) instead.
+			select {
+			case r.events <- runnerEvent{ev: &ev, generation: generation}:
+				return nil
 			case <-sctx.Done():
-				return sctx.Err()
+				return nil
 			}
 		}
 		loop := agent.New(r.config(), r.history, sink)

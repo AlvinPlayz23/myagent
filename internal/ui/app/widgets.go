@@ -64,18 +64,49 @@ func (c *composerWidget) Key(ev tea.KeyPressMsg) bool {
 	return true
 }
 
-func (c *composerWidget) Mouse(ev tea.MouseMsg, _ kit.Rect) bool {
+// Mouse owns the composer's text selection: presses, drags, and releases
+// inside the block map to block-relative cells and the host copies only
+// the typed prompt (composer_selection.go). Wheel bubbles to the shell.
+// While a composer drag is active, motion/release over the transcript is
+// forwarded to the composer (block-relative, possibly negative) so the
+// prompt selection extends past the block instead of starting a
+// transcript selection that would paint over the transcript rows.
+func (c *composerWidget) Mouse(ev tea.MouseMsg, r kit.Rect) bool {
 	if ev == nil {
 		return false
 	}
 	if _, wheel := kit.WheelDelta(ev); wheel {
 		return false
 	}
-	if _, ok := ev.(tea.MouseClickMsg); ok {
-		c.shell.root.Focus.Focus(c.ID)
-		return true
+	bounds := r
+	if bounds.W <= 0 {
+		bounds = c.Bounds()
 	}
-	return false
+	m := ev.Mouse()
+	row := m.Y - bounds.Y
+	col := m.X - bounds.X
+	switch msg := ev.(type) {
+	case tea.MouseClickMsg:
+		if msg.Button != tea.MouseLeft {
+			return false
+		}
+		c.shell.root.Focus.Focus(c.ID)
+		c.shell.composerDragging = true
+		c.shell.emit(c.host.KitComposerMouseClick(row, col))
+		return true
+	case tea.MouseMotionMsg:
+		if msg.Button != tea.MouseLeft {
+			return false
+		}
+		c.shell.emit(c.host.KitComposerMouseMotion(row, col))
+		return true
+	case tea.MouseReleaseMsg:
+		c.shell.composerDragging = false
+		c.shell.emit(c.host.KitComposerMouseRelease(row, col))
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *composerWidget) FocusTarget() *kit.FocusTarget { return c.target }

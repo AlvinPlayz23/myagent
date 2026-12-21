@@ -11,27 +11,67 @@ import (
 	"time"
 )
 
-func TestBoundedTailKeepsRecentOutputAndCountsDrops(t *testing.T) {
-	b := newBoundedTail(1024, 256)
+func TestOutputCaptureKeepsHeadAndTailAndCountsDrops(t *testing.T) {
+	b := newOutputCapture(512, 512, 256, 1<<20)
+	b.attachFile(nil)
 	const chunks = 100
 	for i := 0; i < chunks; i++ {
 		if _, err := b.Write(bytes.Repeat([]byte{byte('a' + i%26)}, 100)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	s, dropped := b.snapshot()
-	if dropped <= 0 {
-		t.Fatalf("dropped = %d, want head bytes to be discarded", dropped)
+	snap := b.snapshot()
+	if snap.omitted <= 0 {
+		t.Fatalf("omitted = %d, want middle bytes to be dropped", snap.omitted)
 	}
-	if len(s) > 1024+256 {
-		t.Errorf("retained %d bytes, want at most max+slack", len(s))
+	if len(snap.tail) > 512+256 {
+		t.Errorf("retained tail %d bytes, want at most tailMax+slack", len(snap.tail))
+	}
+	if want := string(bytes.Repeat([]byte{byte('a' + 0)}, 100)); snap.head[:len(want)] != want {
+		t.Errorf("head does not start with the first write")
 	}
 	wantSuffix := string(bytes.Repeat([]byte{byte('a' + (chunks-1)%26)}, 100))
-	if !strings.HasSuffix(s, wantSuffix) {
+	if !strings.HasSuffix(snap.tail, wantSuffix) {
 		t.Errorf("tail does not retain the most recent write")
 	}
-	if b.written != chunks*100 {
-		t.Errorf("written = %d, want %d", b.written, chunks*100)
+	if snap.totalBytes != chunks*100 {
+		t.Errorf("totalBytes = %d, want %d", snap.totalBytes, chunks*100)
+	}
+	if snap.newlines != 0 {
+		t.Errorf("newlines = %d, want 0", snap.newlines)
+	}
+}
+
+func TestCollapseCarriageReturns(t *testing.T) {
+	in := "downloading 1%\rdownloading 50%\rdownloading 100%\ndone\r\nnext"
+	want := "downloading 100%\ndone\nnext"
+	if got := collapseCarriageReturns(in); got != want {
+		t.Errorf("collapseCarriageReturns(%q) = %q, want %q", in, got, want)
+	}
+}
+
+func TestTruncateMiddleKeepsStartAndEnd(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 5000; i++ {
+		b.WriteString("line ")
+		b.WriteString(strings.Repeat("x", 20))
+		b.WriteByte('\n')
+	}
+	tr := TruncateMiddle(b.String(), 2000, 50*1024)
+	if !tr.Truncated {
+		t.Fatalf("Truncated = false, want true")
+	}
+	if !strings.HasPrefix(tr.Head, "line x") {
+		t.Errorf("Head does not keep the start of the output")
+	}
+	if !strings.Contains(tr.Tail, "line x") {
+		t.Errorf("Tail does not keep the end of the output")
+	}
+	if tr.OmittedBytes <= 0 {
+		t.Errorf("OmittedBytes = %d, want > 0", tr.OmittedBytes)
+	}
+	if tr.TotalLines != 5000 {
+		t.Errorf("TotalLines = %d, want 5000", tr.TotalLines)
 	}
 }
 

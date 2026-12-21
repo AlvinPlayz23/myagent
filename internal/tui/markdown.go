@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 
+	"charm.land/lipgloss/v2"
+
 	"github.com/charmbracelet/glamour"
 	glamouransi "github.com/charmbracelet/glamour/ansi"
 	"github.com/charmbracelet/x/ansi"
@@ -85,23 +87,32 @@ func (m *mdRenderer) render(md string, width int) string {
 func markdownStyle() glamouransi.StyleConfig {
 	p := newPalette()
 	hex := func(c color.Color) *string { return strPtr(hexColor(c)) }
+	// Markdown-only syntax palette: vivid hues local to rendered replies.
+	// Deliberately NOT derived from the UI theme tokens -- the rest of the
+	// TUI keeps its original colors; only code blocks, inline code, and
+	// links in assistant markdown get this treatment.
+	syntaxKeyword := adaptiveColor{Light: lipgloss.Color("#7C5CD6"), Dark: lipgloss.Color("#A78BFA")}
+	syntaxFunc := adaptiveColor{Light: lipgloss.Color("#2563EB"), Dark: lipgloss.Color("#6FA8FF")}
+	syntaxType := adaptiveColor{Light: lipgloss.Color("#0E9F8A"), Dark: lipgloss.Color("#2DD4BF")}
+	syntaxString := adaptiveColor{Light: lipgloss.Color("#D68C27"), Dark: lipgloss.Color("#F5C16C")}
+	syntaxLink := adaptiveColor{Light: lipgloss.Color("#2563EB"), Dark: lipgloss.Color("#6FC3FF")}
 	chroma := &glamouransi.Chroma{
 		Text:                primitive(hex(p.textPrimary.resolve())),
 		Comment:             primitive(hex(p.textDim.resolve())),
 		CommentPreproc:      primitive(hex(p.pending.resolve())),
-		Keyword:             primitive(hex(p.primary.resolve())),
-		KeywordReserved:     primitive(hex(p.primary.resolve())),
-		KeywordNamespace:    primitive(hex(p.primary.resolve())),
-		KeywordType:         primitive(hex(p.secondary.resolve())),
+		Keyword:             primitive(hex(syntaxKeyword.resolve())),
+		KeywordReserved:     primitive(hex(syntaxKeyword.resolve())),
+		KeywordNamespace:    primitive(hex(syntaxKeyword.resolve())),
+		KeywordType:         primitive(hex(syntaxType.resolve())),
 		Operator:            primitive(hex(p.textPrimary.resolve())),
 		Punctuation:         primitive(hex(p.textDim.resolve())),
 		Name:                primitive(hex(p.textPrimary.resolve())),
 		NameBuiltin:         primitive(hex(p.success.resolve())),
-		NameFunction:        primitive(hex(p.success.resolve())),
-		NameClass:           primitive(hex(p.textBright.resolve())),
+		NameFunction:        primitive(hex(syntaxFunc.resolve())),
+		NameClass:           primitive(hex(syntaxType.resolve())),
 		NameTag:             primitive(hex(p.secondary.resolve())),
 		NameAttribute:       primitive(hex(p.secondary.resolve())),
-		LiteralString:       primitive(hex(p.pending.resolve())),
+		LiteralString:       primitive(hex(syntaxString.resolve())),
 		LiteralStringEscape: primitive(hex(p.success.resolve())),
 		LiteralNumber:       primitive(hex(p.pending.resolve())),
 		GenericInserted:     primitive(hex(p.success.resolve())),
@@ -162,14 +173,14 @@ func markdownStyle() glamouransi.StyleConfig {
 		Item:        glamouransi.StylePrimitive{BlockPrefix: "• ", Color: hex(p.textDim.resolve())},
 		Enumeration: glamouransi.StylePrimitive{BlockPrefix: ". ", Color: hex(p.textDim.resolve())},
 		Task:        glamouransi.StyleTask{Ticked: "[✓] ", Unticked: "[ ] "},
-		Link:        glamouransi.StylePrimitive{Color: hex(p.diffHunk.resolve())},
-		LinkText:    glamouransi.StylePrimitive{Color: hex(p.diffHunk.resolve())},
-		Image:       glamouransi.StylePrimitive{Color: hex(p.diffHunk.resolve())},
+		Link:        glamouransi.StylePrimitive{Color: hex(syntaxLink.resolve()), Underline: boolPtr(true)},
+		LinkText:    glamouransi.StylePrimitive{Color: hex(syntaxLink.resolve()), Underline: boolPtr(true)},
+		Image:       glamouransi.StylePrimitive{Color: hex(syntaxLink.resolve())},
 		ImageText:   glamouransi.StylePrimitive{Color: hex(p.textDim.resolve()), Format: "Image: {{.text}}"},
 		// Inline code is color-only: glamour's default padding plus a
 		// background block turns every identifier into a heavy chip that
 		// breaks the reading rhythm of a paragraph.
-		Code: glamouransi.StyleBlock{StylePrimitive: glamouransi.StylePrimitive{Color: hex(p.secondary.resolve())}},
+		Code: glamouransi.StyleBlock{StylePrimitive: glamouransi.StylePrimitive{Color: hex(syntaxType.resolve())}},
 		CodeBlock: glamouransi.StyleCodeBlock{
 			StyleBlock: glamouransi.StyleBlock{
 				StylePrimitive: glamouransi.StylePrimitive{Color: hex(p.textPrimary.resolve())},

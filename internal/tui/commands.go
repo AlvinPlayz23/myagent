@@ -33,6 +33,7 @@ const (
 	commandTools
 	commandUsage
 	commandSkills
+	commandAgents
 )
 
 type slashCommand struct {
@@ -69,6 +70,7 @@ var commandItems = []commandItem{
 	{name: "/thinking", label: "Toggle reasoning", usage: "/thinking [on|off]", description: "Show or hide the model's thinking in the transcript", kind: commandThinking},
 	{name: "/tools", label: "Manage tools", usage: "/tools", description: "Enable or disable tools for the model", kind: commandTools},
 	{name: "/skills", label: "List skills", usage: "/skills", description: "List discovered skills and where they load from", kind: commandSkills},
+	{name: "/agents", label: "Running agents", usage: "/agents", description: "View or abort running subagents", kind: commandAgents},
 	{name: "/usage", label: "Toggle usage sidebar", usage: "/usage", description: "Show or hide the usage sidebar", kind: commandUsage},
 	{name: "/mouse", label: "Toggle mouse capture", usage: "/mouse [on|off]", description: "Toggle mouse clicks and hover (off restores native selection)", kind: commandMouse},
 	{name: "/paste", label: "Paste attachment", usage: "/paste", description: "Attach the clipboard image (works when ctrl+v is intercepted)", kind: commandPaste},

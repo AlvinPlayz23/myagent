@@ -103,7 +103,11 @@ func (t *EditTool) Execute(ctx context.Context, _ string, args map[string]any) (
 		return nil, err
 	}
 
-	return types.TextResult(fmt.Sprintf("Successfully replaced %d block(s) in %s.", len(edits), path), nil), nil
+	msg := fmt.Sprintf("Successfully replaced %d block(s) in %s.", len(edits), path)
+	if diff := formatEditDiff(normalizedContent, newContent, editDiffMaxChars); diff != "" {
+		msg += "\n\nChanged lines (- old, + new):\n" + diff
+	}
+	return types.TextResult(msg, nil), nil
 }
 
 // parseEdits accepts the schema shape plus the malformed shapes models

@@ -65,6 +65,10 @@ type fakeHost struct {
 	motions  []fakePoint
 	releases []fakePoint
 
+	composerClicks   []fakePoint
+	composerMotions  []fakePoint
+	composerReleases []fakePoint
+
 	overlays int
 	sizes    [][2]int
 	lastSize int
@@ -132,6 +136,21 @@ func (f *fakeHost) KitMouseMotion(row, col int, _ tea.MouseButton) tea.Cmd {
 
 func (f *fakeHost) KitMouseRelease(row, col int) tea.Cmd {
 	f.releases = append(f.releases, fakePoint{row: row, col: col})
+	return nil
+}
+
+func (f *fakeHost) KitComposerMouseClick(row, col int) tea.Cmd {
+	f.composerClicks = append(f.composerClicks, fakePoint{row: row, col: col})
+	return nil
+}
+
+func (f *fakeHost) KitComposerMouseMotion(row, col int) tea.Cmd {
+	f.composerMotions = append(f.composerMotions, fakePoint{row: row, col: col})
+	return nil
+}
+
+func (f *fakeHost) KitComposerMouseRelease(row, col int) tea.Cmd {
+	f.composerReleases = append(f.composerReleases, fakePoint{row: row, col: col})
 	return nil
 }
 

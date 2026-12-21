@@ -147,7 +147,7 @@ func TestStatuses(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(context.Background())
 		time.AfterFunc(30*time.Millisecond, cancel)
-		rep := New().runPrepared(ctx, p, "id", "c")
+		rep := New().runPrepared(ctx, p, "id", "c", nil)
 		if rep.Status != StatusCancelled {
 			t.Fatalf("status = %s", rep.Status)
 		}

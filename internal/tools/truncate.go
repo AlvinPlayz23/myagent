@@ -183,3 +183,161 @@ func truncateStringToBytesFromEnd(s string, maxBytes int) string {
 	}
 	return s[start:]
 }
+
+// collapseCarriageReturns keeps what a terminal would show on each line: the
+// text after the last carriage return. Progress bars that redraw with \r
+// collapse to their final frame. Ported from oppi collapseCarriageReturns.
+func collapseCarriageReturns(text string) string {
+	if !strings.ContainsRune(text, '\r') {
+		return text
+	}
+	text = strings.ReplaceAll(text, "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		if !strings.ContainsRune(line, '\r') {
+			continue
+		}
+		parts := strings.Split(line, "\r")
+		last := ""
+		for j := len(parts) - 1; j >= 0; j-- {
+			if parts[j] != "" {
+				last = parts[j]
+				break
+			}
+		}
+		lines[i] = last
+	}
+	return strings.Join(lines, "\n")
+}
+
+// MiddleTruncation is the result of TruncateMiddle. Head and Tail are the two
+// kept parts; the caller places a marker between them.
+type MiddleTruncation struct {
+	Head         string
+	Tail         string
+	Truncated    bool
+	TruncatedBy  string // "lines" | "bytes" | ""
+	HeadLines    int
+	TailLines    int
+	TotalLines   int
+	OmittedBytes int
+	MaxLines     int
+	MaxBytes     int
+}
+
+// TruncateMiddle keeps about one third of the budget from the start and two
+// thirds from the end, cutting on line boundaries where it can. Unlike
+// TruncateTail, the start of a long output (headers, first errors) survives.
+// Ported from oppi truncateMiddle.
+func TruncateMiddle(content string, maxLines, maxBytes int) MiddleTruncation {
+	if maxLines == 0 {
+		maxLines = DefaultMaxLines
+	}
+	if maxBytes == 0 {
+		maxBytes = DefaultMaxBytes
+	}
+	totalBytes := len(content)
+	lines := splitLinesForCounting(content)
+	totalLines := len(lines)
+	if totalLines <= maxLines && totalBytes <= maxBytes {
+		return MiddleTruncation{
+			Head: content, Tail: "", Truncated: false,
+			HeadLines: totalLines, TotalLines: totalLines,
+			MaxLines: maxLines, MaxBytes: maxBytes,
+		}
+	}
+
+	headBudget := maxLines / 3
+	if headBudget < 1 {
+		headBudget = 1
+	}
+	tailLineBudget := maxLines - headBudget
+
+	var head, tail, truncatedBy string
+	if totalBytes > maxBytes {
+		truncatedBy = "bytes"
+		headBytesBudget := maxBytes / 3
+		tailBytesBudget := maxBytes - headBytesBudget
+
+		headEnd := headBytesBudget
+		if idx := strings.LastIndexByte(content[:headBytesBudget], '\n'); idx >= headBytesBudget/2 {
+			headEnd = idx + 1
+		}
+		tailStart := len(content) - tailBytesBudget
+		if rel := strings.IndexByte(content[tailStart:], '\n'); rel >= 0 && rel <= tailBytesBudget/2 {
+			tailStart += rel + 1
+		}
+		if tailStart < headEnd {
+			tailStart = headEnd
+		}
+		head = keepFirstLines(content[:headEnd], headBudget)
+		tail = keepLastLines(content[tailStart:], tailLineBudget)
+	} else {
+		truncatedBy = "lines"
+		head = strings.Join(lines[:headBudget], "\n")
+		tailStartLine := totalLines - tailLineBudget
+		if tailStartLine < headBudget {
+			tailStartLine = headBudget
+		}
+		tail = strings.Join(lines[tailStartLine:], "\n")
+	}
+
+	headLines := len(splitLinesForCounting(head))
+	tailLines := len(splitLinesForCounting(tail))
+	omitted := totalBytes - len(head) - len(tail)
+	if omitted < 0 {
+		omitted = 0
+	}
+	return MiddleTruncation{
+		Head: head, Tail: tail, Truncated: true, TruncatedBy: truncatedBy,
+		HeadLines: headLines, TailLines: tailLines, TotalLines: totalLines,
+		OmittedBytes: omitted, MaxLines: maxLines, MaxBytes: maxBytes,
+	}
+}
+
+// ShapeCapturedOutput builds the middle truncation for a captured command
+// output. head and tail are the retained start and end; omittedBytes counts
+// text already dropped between them; totalLines is the true line count of the
+// whole output.
+func ShapeCapturedOutput(head, tail string, omittedBytes int64, totalLines, maxLines, maxBytes int) MiddleTruncation {
+	tr := TruncateMiddle(head+tail, maxLines, maxBytes)
+	if omittedBytes <= 0 {
+		return tr
+	}
+	if tr.Truncated {
+		tr.OmittedBytes += int(omittedBytes)
+		tr.TotalLines = totalLines
+		return tr
+	}
+	// The capture dropped bytes between head and tail, but the text before
+	// collapsing was small enough to fit the limits. Keep both parts and mark
+	// the gap as omitted.
+	return MiddleTruncation{
+		Head: head, Tail: tail, Truncated: true, TruncatedBy: "",
+		HeadLines:  len(splitLinesForCounting(head)),
+		TailLines:  len(splitLinesForCounting(tail)),
+		TotalLines: totalLines, OmittedBytes: int(omittedBytes),
+		MaxLines: maxLines, MaxBytes: maxBytes,
+	}
+}
+
+// keepFirstLines keeps at most n lines from the start of s.
+func keepFirstLines(s string, n int) string {
+	lines := splitLinesForCounting(s)
+	if len(lines) <= n {
+		return s
+	}
+	return strings.Join(lines[:n], "\n")
+}
+
+// keepLastLines keeps at most n lines from the end of s.
+func keepLastLines(s string, n int) string {
+	lines := splitLinesForCounting(s)
+	if len(lines) <= n {
+		return s
+	}
+	if n <= 0 {
+		return ""
+	}
+	return strings.Join(lines[len(lines)-n:], "\n")
+}

@@ -13,21 +13,21 @@ import (
 // returns opaque, already-styled strings so transcript's (width, expand) block
 // cache stays valid without any changes to its invalidation rules.
 type toolRenderer struct {
-	icon   string // success glyph; pending/failed always use │ and ✗
+	icon   string // success dot; failed reuses it in error red (renderTool)
 	header func(*block) (name, target string)
 	meta   func(*transcript, *block) string
 	body   func(*transcript, *block, int) string
 }
 
 var genericTool = toolRenderer{
-	icon:   "●",
+	icon:   toolDotGlyph,
 	header: toolHeaderParts,
 	meta:   func(t *transcript, b *block) string { return t.toolMetaLine(b) },
 	body:   genericToolBody,
 }
 
 var readTool = toolRenderer{
-	icon:   "●",
+	icon:   toolDotGlyph,
 	header: toolHeaderParts,
 	meta: func(t *transcript, b *block) string {
 		var extra []string
@@ -45,28 +45,28 @@ var readTool = toolRenderer{
 }
 
 var writeTool = toolRenderer{
-	icon:   "●",
+	icon:   toolDotGlyph,
 	header: toolHeaderParts,
 	meta:   diffMeta(true),
 	body:   genericToolBody,
 }
 
 var editTool = toolRenderer{
-	icon:   "●",
+	icon:   toolDotGlyph,
 	header: toolHeaderParts,
 	meta:   diffMeta(false),
 	body:   genericToolBody,
 }
 
 var bashTool = toolRenderer{
-	icon:   "●",
+	icon:   toolDotGlyph,
 	header: toolHeaderParts,
 	meta:   func(t *transcript, b *block) string { return t.toolMetaLine(b) },
 	body:   bashToolBody,
 }
 
 var webSearchTool = toolRenderer{
-	icon:   "●",
+	icon:   toolDotGlyph,
 	header: toolHeaderParts,
 	meta: func(t *transcript, b *block) string {
 		return t.toolMetaWith(b, []string{fmt.Sprintf("%d results", len(webSearchHits(b.toolOutput)))})
@@ -75,7 +75,7 @@ var webSearchTool = toolRenderer{
 }
 
 var subagentTool = toolRenderer{
-	icon:   "●",
+	icon:   toolDotGlyph,
 	header: toolHeaderParts,
 	meta: func(t *transcript, b *block) string {
 		var extra []string

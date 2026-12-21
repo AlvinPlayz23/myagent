@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"context"
 	"sync"
 	"testing"
@@ -198,4 +199,262 @@ func TestToolResultPersistenceFailurePreservesPriorResults(t *testing.T) {
 	}
 	assertSingleToolResult("history", loop.Messages())
 	assertSingleToolResult("produced messages", produced)
+}
+
+// --- Regression tests: abort / emit-race history healing ---
+
+// cancelRaceSink mimics the TUI runner / server session sinks: it REJECTS any
+// emit attempted on a cancelled context (ctx.Err check first), and records
+// every message_end it accepts. It also fires cancel on the first matching
+// event, reproducing the race where esc lands exactly while a
+// pairing-critical message is being persisted.
+type cancelRaceSink struct {
+	mu        sync.Mutex
+	recorded  []types.Message // accepted message_end messages, in order
+	cancel    context.CancelFunc
+	cancelOn  func(types.AgentEvent) bool
+	cancelled bool
+}
+
+func (s *cancelRaceSink) sink(ctx context.Context, ev types.AgentEvent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if s.cancelOn != nil && !s.cancelled && s.cancelOn(ev) {
+		s.cancelled = true
+		s.mu.Unlock()
+		s.cancel()
+		return ctx.Err()
+	}
+	if ev.Type == types.EventMessageEnd && ev.Message != nil {
+		s.recorded = append(s.recorded, *ev.Message)
+	}
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *cancelRaceSink) messages() []types.Message {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]types.Message(nil), s.recorded...)
+}
+
+func toolResultPairing(msgs []types.Message) (calls, results map[string]int) {
+	calls = map[string]int{}
+	results = map[string]int{}
+	for _, m := range msgs {
+		if m.Role == types.RoleAssistant {
+			for _, c := range m.ToolCalls() {
+				calls[c.ID]++
+			}
+		}
+		if m.Role == types.RoleToolResult {
+			results[m.ToolCallID]++
+		}
+	}
+	return calls, results
+}
+
+func assertPaired(t *testing.T, name string, msgs []types.Message) {
+	t.Helper()
+	calls, results := toolResultPairing(msgs)
+	for id, n := range calls {
+		if results[id] != n {
+			t.Fatalf("%s: call %q appears %d times but has %d result(s); msgs=%#v", name, id, n, results[id], msgs)
+		}
+	}
+	for id, n := range results {
+		if calls[id] != n {
+			t.Fatalf("%s: result %q appears %d times but has %d call(s); msgs=%#v", name, id, n, calls[id], msgs)
+		}
+	}
+}
+
+// TestAbortDuringToolResultEmitKeepsHistoryPaired is the headline regression:
+// esc lands while the first tool result is being persisted. The sink rejects
+// the cancelled emit; the loop must retry on an uncancellable context so the
+// result still lands in history (and, in the real sinks, stays in sync with
+// the session file) instead of leaving an orphan or a dangling call.
+func TestAbortDuringToolResultEmitKeepsHistoryPaired(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	sink := &cancelRaceSink{
+		cancel: cancel,
+		cancelOn: func(ev types.AgentEvent) bool {
+			return ev.Type == types.EventMessageEnd && ev.Message != nil && ev.Message.Role == types.RoleToolResult
+		},
+	}
+	loop := New(Config{
+		Provider: &toolCallProvider{},
+		Model:    llm.Model{ID: "test"},
+		Registry: tools.NewRegistry(&successfulTestTool{name: "first"}, &successfulTestTool{name: "second"}),
+	}, nil, sink.sink)
+
+	_, err := loop.Run(ctx, []types.Message{{Role: types.RoleUser, Content: []types.ContentBlock{types.TextBlock("go")}}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run error = %v, want context.Canceled", err)
+	}
+	assertPaired(t, "loop history", loop.Messages())
+	assertPaired(t, "persisted messages", sink.messages())
+}
+
+// TestAbortDuringAssistantEmitKeepsHistoryPaired covers the mirror race: esc
+// lands as the assistant tool-call turn itself is being persisted. The
+// assistant message must still enter history with paired results, never a
+// dangling call.
+func TestAbortDuringAssistantEmitKeepsHistoryPaired(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	sink := &cancelRaceSink{
+		cancel: cancel,
+		cancelOn: func(ev types.AgentEvent) bool {
+			return ev.Type == types.EventMessageEnd && ev.Message != nil &&
+				ev.Message.Role == types.RoleAssistant && len(ev.Message.ToolCalls()) > 0
+		},
+	}
+	loop := New(Config{
+		Provider: &toolCallProvider{},
+		Model:    llm.Model{ID: "test"},
+		Registry: tools.NewRegistry(&successfulTestTool{name: "first"}, &successfulTestTool{name: "second"}),
+	}, nil, sink.sink)
+
+	_, err := loop.Run(ctx, []types.Message{{Role: types.RoleUser, Content: []types.ContentBlock{types.TextBlock("go")}}})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run error = %v, want context.Canceled", err)
+	}
+	assertPaired(t, "loop history", loop.Messages())
+	assertPaired(t, "persisted messages", sink.messages())
+}
+
+// TestRunHealsOrphanAndTruncatedBatch seeds a history exactly like the
+// corrupted session behind "No function call found for function call output
+// with call_id 'call_01a…'": an orphan result whose call was never persisted,
+// followed by a batch truncated after its first result. The next Run must
+// drop the orphan and synthesize the missing result BEFORE its first
+// provider request, so the request it sends is structurally valid.
+func TestRunHealsOrphanAndTruncatedBatch(t *testing.T) {
+	seen := &captureRequestsProvider{}
+	history := []types.Message{
+		{Role: types.RoleUser, Content: []types.ContentBlock{types.TextBlock("go")}},
+		{Role: types.RoleAssistant, Content: []types.ContentBlock{
+			{Type: types.ContentToolCall, ID: "call_a", Name: "first", Arguments: map[string]any{}},
+		}},
+		{Role: types.RoleToolResult, ToolCallID: "call_ghost", ToolName: "first",
+			Content: []types.ContentBlock{types.TextBlock("orphan output")}},
+		{Role: types.RoleToolResult, ToolCallID: "call_a", ToolName: "first",
+			Content: []types.ContentBlock{types.TextBlock("done")}},
+		{Role: types.RoleAssistant, Content: []types.ContentBlock{
+			{Type: types.ContentToolCall, ID: "call_b", Name: "first", Arguments: map[string]any{}},
+			{Type: types.ContentToolCall, ID: "call_c", Name: "second", Arguments: map[string]any{}},
+		}},
+		{Role: types.RoleToolResult, ToolCallID: "call_b", ToolName: "first",
+			Content: []types.ContentBlock{types.TextBlock("done")}},
+	}
+	loop := New(Config{
+		Provider: seen,
+		Model:    llm.Model{ID: "test"},
+		Registry: tools.NewRegistry(&successfulTestTool{name: "first"}, &successfulTestTool{name: "second"}),
+	}, history, func(context.Context, types.AgentEvent) error { return nil })
+
+	if _, err := loop.Run(context.Background(), []types.Message{{Role: types.RoleUser, Content: []types.ContentBlock{types.TextBlock("again")}}}); err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	assertPaired(t, "loop history", loop.Messages())
+
+	req := seen.firstRequest(t)
+	assertPaired(t, "first request messages", req)
+	for _, m := range req {
+		if m.Role == types.RoleToolResult && m.ToolCallID == "call_ghost" {
+			t.Fatalf("orphan result survived into the provider request: %#v", req)
+		}
+	}
+}
+
+// captureRequestsProvider records a deep copy of every request's messages and
+// answers each with a plain stop (no tool calls).
+type captureRequestsProvider struct {
+	mu       sync.Mutex
+	requests [][]types.Message
+}
+
+func (p *captureRequestsProvider) Stream(_ context.Context, _ llm.Model, req llm.Request) (<-chan llm.StreamEvent, error) {
+	p.mu.Lock()
+	cp := make([]types.Message, len(req.Messages))
+	copy(cp, req.Messages)
+	p.requests = append(p.requests, cp)
+	p.mu.Unlock()
+	out := make(chan llm.StreamEvent, 2)
+	out <- llm.StreamEvent{Type: "start", Partial: &types.Message{Role: types.RoleAssistant}}
+	out <- llm.StreamEvent{Type: "done", Message: &types.Message{
+		Role: types.RoleAssistant, StopReason: types.StopStop,
+		Content: []types.ContentBlock{types.TextBlock("ok")},
+	}}
+	close(out)
+	return out, nil
+}
+
+func (p *captureRequestsProvider) firstRequest(t *testing.T) []types.Message {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.requests) == 0 {
+		t.Fatal("provider received no requests")
+	}
+	return p.requests[0]
+}
+
+// emptyIDProvider always answers with a tool call that has no ID, like a
+// gateway that never sends call_id/id.
+type emptyIDProvider struct{ calls int }
+
+func (p *emptyIDProvider) Stream(_ context.Context, _ llm.Model, _ llm.Request) (<-chan llm.StreamEvent, error) {
+	p.calls++
+	out := make(chan llm.StreamEvent, 2)
+	out <- llm.StreamEvent{Type: "start", Partial: &types.Message{Role: types.RoleAssistant}}
+	if p.calls == 1 {
+		out <- llm.StreamEvent{Type: "done", Message: &types.Message{
+			Role: types.RoleAssistant, StopReason: types.StopToolUse,
+			Content: []types.ContentBlock{
+				{Type: types.ContentToolCall, Name: "first", Arguments: map[string]any{}},
+			},
+		}}
+	} else {
+		out <- llm.StreamEvent{Type: "done", Message: &types.Message{
+			Role: types.RoleAssistant, StopReason: types.StopStop,
+			Content: []types.ContentBlock{types.TextBlock("ok")},
+		}}
+	}
+	close(out)
+	return out, nil
+}
+
+// TestEmptyToolCallIDIsMintedBeforePersist pins the minting order: the ID must
+// exist BEFORE message_end is emitted, because the sinks persist inside that
+// emit. A minted-after-persist ID would strand the session file's assistant
+// message with an empty call_id while history and results carry the minted
+// one — the same orphan, one layer down.
+func TestEmptyToolCallIDIsMintedBeforePersist(t *testing.T) {
+	var persisted []types.Message
+	loop := New(Config{
+		Provider: &emptyIDProvider{},
+		Model:    llm.Model{ID: "test"},
+		Registry: tools.NewRegistry(&successfulTestTool{name: "first"}),
+	}, nil, func(_ context.Context, ev types.AgentEvent) error {
+		if ev.Type == types.EventMessageEnd && ev.Message != nil {
+			persisted = append(persisted, *ev.Message)
+		}
+		return nil
+	})
+
+	if _, err := loop.Run(context.Background(), []types.Message{{Role: types.RoleUser, Content: []types.ContentBlock{types.TextBlock("go")}}}); err != nil {
+		t.Fatalf("Run error = %v", err)
+	}
+	assertPaired(t, "persisted messages", persisted)
+	assertPaired(t, "loop history", loop.Messages())
+	for _, m := range persisted {
+		for _, c := range m.ToolCalls() {
+			if c.ID == "" {
+				t.Fatalf("persisted tool call has empty ID: %#v", m)
+			}
+		}
+	}
 }

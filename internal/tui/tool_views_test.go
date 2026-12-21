@@ -53,7 +53,7 @@ func TestPendingAndFailedKeepStatusGlyphs(t *testing.T) {
 		t.Fatalf("pending read = %q", got)
 	}
 	tr.endTool("c1", types.TextResult("nope", nil), true)
-	if got := ansi.Strip(tr.renderTool(tr.blocks[0], 80)); !strings.HasPrefix(got, "   ✗ Read a.go") {
+	if got := ansi.Strip(tr.renderTool(tr.blocks[0], 80)); !strings.HasPrefix(got, "   ● Read a.go") {
 		t.Fatalf("failed read = %q", got)
 	}
 }
@@ -71,7 +71,7 @@ func TestBashVerbAppearsInEveryState(t *testing.T) {
 	}
 	tr.blocks[0].toolErr = true
 	tr.blocks[0].cacheValid = false
-	if got := ansi.Strip(tr.renderTool(tr.blocks[0], 80)); !strings.HasPrefix(got, "   ✗ Ran go test ./...") {
+	if got := ansi.Strip(tr.renderTool(tr.blocks[0], 80)); !strings.HasPrefix(got, "   ● Ran go test ./...") {
 		t.Fatalf("failed bash = %q", got)
 	}
 }

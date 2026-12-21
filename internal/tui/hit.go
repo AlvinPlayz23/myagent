@@ -28,6 +28,7 @@ type hitRegion int
 const (
 	hitViewport hitRegion = iota
 	hitPanel
+	hitStrip // agent strip rows above the composer (click opens detail)
 	hitBelow // composer, shortcuts, footer: no mouse actions
 )
 
@@ -48,14 +49,17 @@ const pendingTTL = 3 * time.Second
 // pendingTimeoutMsg expires a pending-confirm arm.
 type pendingTimeoutMsg struct{ key string }
 
-// routeViewY maps a View Y coordinate to viewport, panel slot, or below.
-// Panel bounds are recorded by View on every frame.
+// routeViewY maps a View Y coordinate to viewport, panel slot, agent strip,
+// or below. Panel and strip bounds are recorded by View on every frame.
 func (m *model) routeViewY(y int) hitRegion {
 	if y < m.viewport.Height() {
 		return hitViewport
 	}
 	if y >= m.panelStartY && y < m.panelEndY {
 		return hitPanel
+	}
+	if m.stripStartY >= 0 && y >= m.stripStartY && y < m.stripEndY {
+		return hitStrip
 	}
 	return hitBelow
 }

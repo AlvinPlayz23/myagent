@@ -118,6 +118,7 @@ func (l *Loop) Run(ctx context.Context, prompts []types.Message) (produced []typ
 	// they persist; middle repairs cannot be represented as append-only
 	// session writes, so they stay in-memory and are re-applied on resume.
 	l.normalizeAbortHistory()
+	l.dropOrphanToolResults()
 	l.repairDanglingMiddle()
 
 	if err := l.emit(ctx, types.AgentEvent{Type: types.EventAgentStart}); err != nil {
@@ -153,6 +154,59 @@ func (l *Loop) Run(ctx context.Context, prompts []types.Message) (produced []typ
 		return produced, err
 	}
 	return produced, nil
+}
+
+// emitMessageLocked emits message_start/message_end for a message whose
+// persistence the loop's history depends on: an assistant tool-call turn or a
+// tool result. History is appended by the caller only after these emits
+// succeed, while the sinks (TUI runner, server session) persist the message
+// BEFORE forwarding it — so if a cancel lands mid-emit, the sink may already
+// have written the message to the session file while reporting the cancelled
+// context back. Treating that error as fatal would leave the session file and
+// in-memory history diverged: a persisted tool result with no matching
+// assistant call (strict Responses-API providers reject the next request
+// with "No function call found for function call output with call_id …"),
+// or a dangling assistant call with missing results.
+//
+// The first pair rides the run context. If it fails while the run is aborted,
+// the pair is retried once on a non-cancellable, time-bounded context (the
+// same pattern drainCompletions uses) and the caller proceeds on success:
+// after an abort no further provider request is made in this run, and the
+// healed history is what the next run sends. A failure on a live context is a
+// genuine persistence failure and stays fatal, so history only ever contains
+// messages the sink accepted.
+func (l *Loop) emitMessageLocked(ctx context.Context, msg *types.Message) error {
+	return l.emitMessageLockedFrom(ctx, msg, false)
+}
+
+// emitMessageLockedFrom is emitMessageLocked for a stream that already
+// emitted message_start: the start must not be repeated (a second start with
+// a now-final message would paint a duplicate transcript block), so only the
+// end is (re-)emitted. The retry re-emits just the end as well — a sink that
+// persisted on the first attempt may persist again on the retry, which is
+// harmless next to losing the message from history. When alreadyStarted is
+// false the full pair is emitted, exactly as emitMessageLocked.
+func (l *Loop) emitMessageLockedFrom(ctx context.Context, msg *types.Message, alreadyStarted bool) error {
+	if l.emit == nil {
+		return nil
+	}
+	emitEnd := func(ectx context.Context) error {
+		if !alreadyStarted {
+			if err := l.emit(ectx, types.AgentEvent{Type: types.EventMessageStart, Message: msg}); err != nil {
+				return err
+			}
+		}
+		return l.emit(ectx, types.AgentEvent{Type: types.EventMessageEnd, Message: msg})
+	}
+	if err := emitEnd(ctx); err != nil {
+		if !runWasAborted(ctx) {
+			return err
+		}
+		retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drainTimeout)
+		defer cancel()
+		return emitEnd(retryCtx)
+	}
+	return nil
 }
 
 // emitEnd emits the terminal agent_end event at most once per Run. The defer in
@@ -369,12 +423,17 @@ func (l *Loop) streamAssistant(ctx context.Context) (types.Message, error) {
 			Timestamp:    time.Now().UnixMilli(),
 		}
 	}
+	// Mint IDs for tool calls the gateway never identified BEFORE the final
+	// message_end persists this turn: the sink writes the session file inside
+	// the emit, so minting afterwards would leave the persisted assistant
+	// carrying an empty call_id while its tool results carry the minted IDs —
+	// the exact orphan the next request would be rejected for.
+	*final = ensureToolCallIDs(*final)
 	if !started {
-		if err := l.emit(ctx, types.AgentEvent{Type: types.EventMessageStart, Message: final}); err != nil {
+		if err := l.emitMessageLocked(ctx, final); err != nil {
 			return types.Message{}, err
 		}
-	}
-	if err := l.emit(ctx, types.AgentEvent{Type: types.EventMessageEnd, Message: final}); err != nil {
+	} else if err := l.emitMessageLockedFrom(ctx, final, true); err != nil {
 		return types.Message{}, err
 	}
 	return *final, nil
@@ -398,7 +457,7 @@ func (l *Loop) executeToolCalls(ctx context.Context, toolCalls []types.ContentBl
 				ToolCallID: tc.ID,
 				ToolName:   tc.Name,
 				Args:       tc.Arguments,
-			}); err != nil {
+			}); err != nil && !runWasAborted(ctx) {
 				return results, false, err
 			}
 		}
@@ -418,16 +477,13 @@ func (l *Loop) executeToolCalls(ctx context.Context, toolCalls []types.ContentBl
 				ToolName:   tc.Name,
 				Result:     result,
 				IsError:    isError,
-			}); err != nil {
+			}); err != nil && !runWasAborted(ctx) {
 				return results, false, err
 			}
 		}
 
 		msg := l.toolResultMessage(tc, result, isError)
-		if err := l.emit(ctx, types.AgentEvent{Type: types.EventMessageStart, Message: &msg}); err != nil {
-			return results, false, err
-		}
-		if err := l.emit(ctx, types.AgentEvent{Type: types.EventMessageEnd, Message: &msg}); err != nil {
+		if err := l.emitMessageLocked(ctx, &msg); err != nil {
 			return results, false, err
 		}
 		results = append(results, msg)
@@ -492,12 +548,14 @@ func (l *Loop) runTool(ctx context.Context, tc types.ContentBlock) (result *type
 func (l *Loop) failTruncatedToolCalls(ctx context.Context, toolCalls []types.ContentBlock) ([]types.Message, bool, error) {
 	var results []types.Message
 	for _, tc := range toolCalls {
+		// A cancelled run must not strand the batch: every call still gets
+		// its interrupted result below so persisted history stays paired.
 		if err := l.emit(ctx, types.AgentEvent{
 			Type:       types.EventToolExecutionStart,
 			ToolCallID: tc.ID,
 			ToolName:   tc.Name,
 			Args:       tc.Arguments,
-		}); err != nil {
+		}); err != nil && !runWasAborted(ctx) {
 			return results, false, err
 		}
 		result := types.TextResult(fmt.Sprintf(
@@ -509,14 +567,11 @@ func (l *Loop) failTruncatedToolCalls(ctx context.Context, toolCalls []types.Con
 			ToolName:   tc.Name,
 			Result:     result,
 			IsError:    true,
-		}); err != nil {
+		}); err != nil && !runWasAborted(ctx) {
 			return results, false, err
 		}
 		msg := l.toolResultMessage(tc, result, true)
-		if err := l.emit(ctx, types.AgentEvent{Type: types.EventMessageStart, Message: &msg}); err != nil {
-			return results, false, err
-		}
-		if err := l.emit(ctx, types.AgentEvent{Type: types.EventMessageEnd, Message: &msg}); err != nil {
+		if err := l.emitMessageLocked(ctx, &msg); err != nil {
 			return results, false, err
 		}
 		results = append(results, msg)

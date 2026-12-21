@@ -199,6 +199,11 @@ type KitHost interface {
 	KitMouseClick(row, col int, mod tea.KeyMod) tea.Cmd
 	KitMouseMotion(row, col int, button tea.MouseButton) tea.Cmd
 	KitMouseRelease(row, col int) tea.Cmd
+	// Composer-local selection: the shell reports block-relative cells;
+	// the model maps them onto the typed prompt (composer_selection.go).
+	KitComposerMouseClick(row, col int) tea.Cmd
+	KitComposerMouseMotion(row, col int) tea.Cmd
+	KitComposerMouseRelease(row, col int) tea.Cmd
 	KitOverlay(content string, startRow int) string
 
 	// KitSetSize publishes the transcript content width and viewport height.
@@ -266,10 +271,20 @@ func (m *model) KitAdvanceAnimations(d time.Duration) {
 
 // KitTranscriptRev reports the transcript mutation revision. Sync uses it to
 // mark the shell dirty exactly once per event batch.
-func (m *model) KitTranscriptRev() int { return m.transcript.rev }
+func (m *model) KitTranscriptRev() int {
+	if m.agents.mode == agentModeDetail && m.agents.viewTr != nil {
+		return m.agents.viewTr.rev*1000 + m.agents.viewEpoch
+	}
+	return m.transcript.rev
+}
 
 // KitShowWelcome reports the transient empty-session state.
-func (m *model) KitShowWelcome() bool { return m.showWelcome() }
+func (m *model) KitShowWelcome() bool {
+	if m.agents.mode == agentModeDetail {
+		return false
+	}
+	return m.showWelcome()
+}
 
 // KitComposerPlace reports where the composer sits on the empty-session screen.
 // The shell reads it through an optional interface, so hosts that predate the
@@ -317,9 +332,14 @@ func (m *model) KitWelcome(width, height int) string {
 }
 
 // KitBlocks mirrors transcript.render's visible block sequence, including
-// grouped tool runs and hidden thinking blocks.
+// grouped tool runs and hidden thinking blocks. In agent detail mode the
+// viewed child's transcript (viewTr) replaces the main one; the main
+// transcript is untouched so Esc returns to an intact conversation.
 func (m *model) KitBlocks() []KitBlock {
 	t := m.transcript
+	if m.agents.mode == agentModeDetail && m.agents.viewTr != nil {
+		t = m.agents.viewTr
+	}
 	out := make([]KitBlock, 0, len(t.blocks))
 	for i := 0; i < len(t.blocks); i++ {
 		b := t.blocks[i]
@@ -390,6 +410,7 @@ func (m *model) KitComposer(width int) string { return m.renderComposerAt(width)
 
 // KitSetComposerWidth runs before measuring height so wrapped input fits this frame.
 func (m *model) KitSetComposerWidth(width int) {
+	m.kitComposerW = width
 	padding := 2
 	if width < 44 {
 		padding = 1
@@ -536,13 +557,16 @@ func (m *model) KitNotice() KitNotice {
 // KitMouseClick starts a transcript selection at (row, col). The shell's block
 // widgets translate their absolute bounds into content coordinates. It mirrors
 // legacy onMouseClick: multi-click state resets on a fresh press, and
-// Ctrl+click opens assistant-block URLs without starting a selection.
+// Ctrl+click opens assistant-block URLs without starting a selection. A press
+// that lands in the composer never reaches here (KitComposerMouseClick).
 func (m *model) KitMouseClick(row, col int, mod tea.KeyMod) tea.Cmd {
 	if m.showWelcome() {
 		_, cmd := m.onWelcomeClick(row)
 		return cmd
 	}
 	m.keepSelection = false
+	m.clearComposerSelection()
+	m.kitComposerRev++
 	if mod&tea.ModCtrl != 0 {
 		m.ctrlClickURLAt(textPoint{row: row, col: col}, m.kitWidth)
 		return nil
@@ -591,6 +615,27 @@ func (m *model) KitMouseRelease(row, col int) tea.Cmd {
 			selection.dragged = selection.current != selection.anchor
 		}
 	}
+	// A selection wholly inside one user bubble copies the sent message
+	// slice, never the rendered card chrome (bubble_selection.go).
+	if text, ok := m.bubbleSelectedText(width, selection); ok {
+		text = strings.TrimRight(text, "\n")
+		if text == "" {
+			m.selection = nil
+			return nil
+		}
+		if err := m.clipboardWrite(text); err != nil {
+			m.statusMsg = "Could not copy selection: " + err.Error()
+			m.selection = nil
+			return nil
+		}
+		if m.clickCount >= 2 {
+			m.keepSelection = true
+			m.selection = &selection
+			return m.pushToast(fmt.Sprintf("Copied %d characters (selection kept).", len([]rune(text))))
+		}
+		m.selection = nil
+		return m.pushToast(fmt.Sprintf("Copied %d characters.", len([]rune(text))))
+	}
 	text := selectedRenderedText(content, selection)
 	if text == "" {
 		m.selection = nil
@@ -637,7 +682,56 @@ func (m *model) KitOverlay(content string, startRow int) string {
 	} else {
 		local.current = textPoint{row: end.row - startRow, col: end.col}
 	}
+	// Bubble-local selections highlight only message characters, never
+	// the rail/padding chrome (bubble_selection.go).
+	if blockRow := startRow; blockRow >= 0 {
+		width := m.kitWidth
+		if width <= 0 {
+			width = m.width
+		}
+		// Rebuild a content-global selection for the painter: anchor is
+		// already global in *m.selection; paint in block-local rows by
+		// offsetting content rows to global ones.
+		if painted := m.paintBubbleSelectionGlobal(content, width, startRow, *m.selection); painted != content {
+			return painted
+		}
+	}
 	return renderTextSelection(content, &local, m.th.selection)
+}
+
+// kitComposerWidth is the block width the kit shell renders the composer
+// at (the prompt column). Mouse cells arrive block-relative, so the model
+// needs the same width to map them onto the typed prompt.
+func (m *model) kitComposerWidth() int {
+	if w := m.kitComposerW; w > 0 {
+		return w
+	}
+	return max(1, m.input.Width())
+}
+
+// KitComposerMouseClick starts a composer-local selection at block cell
+// (row, col). The shell reports the press; the model owns the prompt.
+func (m *model) KitComposerMouseClick(row, col int) tea.Cmd {
+	m.composerPress(row, col, m.kitComposerWidth())
+	m.kitComposerRev++
+	return nil
+}
+
+// KitComposerMouseMotion extends the composer drag. A motion with no
+// active composer selection is ignored so transcript drags are untouched.
+func (m *model) KitComposerMouseMotion(row, col int) tea.Cmd {
+	if m.composerDrag(row, col, m.kitComposerWidth()) {
+		m.kitComposerRev++
+	}
+	return nil
+}
+
+// KitComposerMouseRelease copies the covered slice of the typed prompt
+// (never transcript text), then paints the kept multi-click highlight.
+func (m *model) KitComposerMouseRelease(row, col int) tea.Cmd {
+	cmd := m.composerRelease(row, col, m.kitComposerWidth())
+	m.kitComposerRev++
+	return cmd
 }
 
 // renderComposerAt is the width-aware composer render shared by the legacy
@@ -678,11 +772,11 @@ func (m *model) renderComposerAt(width int) string {
 		lines = append(lines, row(""), row(label))
 		cap := accent.Render("╹") + m.th.composerFill.Render(strings.Repeat("▀", contentW))
 		lines = append(lines, cap)
-		return strings.Join(lines, "\n")
+		return m.paintComposerSelection(strings.Join(lines, "\n"), width)
 	}
 
 	rule := m.th.composerRule.Render(strings.Repeat("─", max(1, width)))
-	return rule + "\n" + m.input.View() + "\n" + rule
+	return m.paintComposerSelection(rule+"\n"+m.input.View()+"\n"+rule, width)
 }
 
 // strippedLines is used by kit tests that need the plain content height.

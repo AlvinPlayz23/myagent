@@ -459,6 +459,54 @@ func TestDialogSelectFuzzyWeighting(t *testing.T) {
 	}
 }
 
+// TestSelectRowsGroupedSearchKeepsProvidersIntact pins the /models modal
+// regression: searching must not repeat a provider header, must not surface
+// unrelated models via scattered subsequence letters in long refs, and an
+// exact substring match must outrank a subsequence-only one.
+func TestSelectRowsGroupedSearchKeepsProvidersIntact(t *testing.T) {
+	items := []SelectItem{
+		{ID: "openrouter/openai/gpt-5", Title: "GPT-5 · openrouter/openai/gpt-5", Desc: "openrouter/openai/gpt-5", Group: "OpenRouter"},
+		{ID: "openrouter/anthropic/claude-sonnet-4.5", Title: "Claude Sonnet 4.5 · openrouter/anthropic/claude-sonnet-4.5", Desc: "openrouter/anthropic/claude-sonnet-4.5", Group: "OpenRouter"},
+		{ID: "openrouter/google/gemini-2.5-pro", Title: "Gemini 2.5 Pro · openrouter/google/gemini-2.5-pro", Desc: "openrouter/google/gemini-2.5-pro", Group: "OpenRouter"},
+		{ID: "openai/gpt-5", Title: "GPT-5 · openai/gpt-5", Desc: "openai/gpt-5", Group: "OpenAI"},
+		{ID: "anthropic/claude-sonnet-4.5", Title: "Claude Sonnet 4.5 · anthropic/claude-sonnet-4.5", Desc: "anthropic/claude-sonnet-4.5", Group: "Anthropic"},
+	}
+	ids := func(rows []ListRow) []string {
+		var out []string
+		for _, r := range rows {
+			if !r.Header {
+				out = append(out, r.ID)
+			}
+		}
+		return out
+	}
+	// "gpt" is a substring for both GPT-5 rows (direct ranks first by input
+	// order within its group) and must not drag Gemini in via scattered
+	// g...p...t letters in its ref.
+	rows := SelectRows(items, "gpt")
+	if got, want := ids(rows), []string{"openrouter/openai/gpt-5", "openai/gpt-5"}; fmtSprint(got) != fmtSprint(want) {
+		t.Fatalf("gpt search ids = %v, want %v (rows %+v)", got, want, rows)
+	}
+	// Searching the provider name keeps one OpenRouter header over its rows
+	// only; direct OpenAI/Anthropic rows must not leak in.
+	rows = SelectRows(items, "openrouter")
+	headers := 0
+	for _, r := range rows {
+		if r.Header {
+			headers++
+			if r.Title != "OpenRouter" {
+				t.Fatalf("openrouter search header = %q, want OpenRouter", r.Title)
+			}
+		}
+	}
+	if headers != 1 || len(ids(rows)) != 3 {
+		t.Fatalf("openrouter search rows = %+v, want one OpenRouter header over 3 rows", rows)
+	}
+}
+
+// fmtSprint joins ids for a compact DeepEqual-free comparison helper.
+func fmtSprint(ids []string) string { return strings.Join(ids, ",") }
+
 // TestDialogSelectMarker pins the 1-cell gutter marker and its ▪ fallback.
 func TestDialogSelectMarker(t *testing.T) {
 	for _, tc := range []struct {
@@ -548,7 +596,10 @@ func TestDialogSelectKeyboard(t *testing.T) {
 	if picked != "opus" {
 		t.Fatalf("enter picked %q, want opus", picked)
 	}
-	// Typing filters; the title match ranks above a description match.
+	// Typing filters; the title substring match is the only exact match.
+	// Groups stay intact under search: each header appears once, and the
+	// scattered-subsequence hits (e.g. "flash" inside "flagship"'s letters)
+	// are dropped while an exact match exists.
 	for _, r := range "flash" {
 		sel.Key(keyRune(r))
 	}
@@ -556,8 +607,14 @@ func TestDialogSelectKeyboard(t *testing.T) {
 		t.Fatalf("query = %q", sel.Query())
 	}
 	rows := sel.filteredRows()
-	if len(rows) != 4 || !rows[0].Header || rows[0].Title != "Google" || rows[1].ID != "flash" {
+	if len(rows) != 2 || !rows[0].Header || rows[0].Title != "Google" || rows[1].ID != "flash" {
 		t.Fatalf("filtered rows = %+v; the title match must rank first", rows)
+	}
+	// A scattered subsequence that no field contains exactly still finds the
+	// model via the fuzzy tier ("gemfl" = g...e...m...f...l across
+	// "Gemini Flash"), which only runs when no substring match exists.
+	if rows := SelectRows(sampleItems(), "gemfl"); len(rows) != 2 || rows[1].ID != "flash" {
+		t.Fatalf("fuzzy-tier rows = %+v, want Gemini Flash only", rows)
 	}
 }
 

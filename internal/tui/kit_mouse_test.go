@@ -88,7 +88,7 @@ func TestKitPickerProjectsModelsAndCommands(t *testing.T) {
 	if len(state.Items) != 2 {
 		t.Fatalf("items = %d, want 2", len(state.Items))
 	}
-	if state.Items[0].ID != "p/a" || state.Items[0].Title != "Alpha" ||
+	if state.Items[0].ID != "p/a" || state.Items[0].Title != "Alpha · p/a" ||
 		state.Items[0].Group != "P" || state.Items[0].Footer != "128k" {
 		t.Fatalf("first model projection = %+v", state.Items[0])
 	}

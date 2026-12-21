@@ -105,6 +105,12 @@ func reasoningProvider(model Model) reasoningProviderKind {
 // becomes a leading "system" message.
 func convertMessages(systemPrompt string, messages []types.Message, replayReasoning ...bool) []chatMessage {
 	includeReasoning := len(replayReasoning) > 0 && replayReasoning[0]
+	// Backstop against orphaned tool results (see convertResponsesInput):
+	// never emit a tool message whose tool_call_id matches no preceding
+	// assistant tool_call, or with an empty ID. Strict chat providers reject
+	// the unpaired reference just like the Responses API does.
+	called := map[string]bool{}
+	produced := map[string]bool{}
 	var out []chatMessage
 	if systemPrompt != "" {
 		out = append(out, chatMessage{Role: "system", Content: systemPrompt})
@@ -126,6 +132,10 @@ func convertMessages(systemPrompt string, messages []types.Message, replayReason
 						cm.ReasoningContent += c.Thinking
 					}
 				case types.ContentToolCall:
+					if c.ID == "" {
+						continue
+					}
+					called[c.ID] = true
 					args, _ := json.Marshal(c.Arguments)
 					cm.ToolCalls = append(cm.ToolCalls, chatToolCall{
 						ID:   c.ID,
@@ -159,12 +169,18 @@ func convertMessages(systemPrompt string, messages []types.Message, replayReason
 						text = "(no tool output)"
 					}
 				}
-				out = append(out, chatMessage{
-					Role:       "tool",
-					ToolCallID: m.ToolCallID,
-					Name:       m.ToolName,
-					Content:    text,
-				})
+				if m.ToolCallID == "" || !called[m.ToolCallID] || produced[m.ToolCallID] {
+					// Orphan/duplicate result: skip it without losing any
+					// images collected from it (still attached below).
+				} else {
+					produced[m.ToolCallID] = true
+					out = append(out, chatMessage{
+						Role:       "tool",
+						ToolCallID: m.ToolCallID,
+						Name:       m.ToolName,
+						Content:    text,
+					})
+				}
 				if i+1 >= len(messages) || messages[i+1].Role != types.RoleToolResult {
 					break
 				}

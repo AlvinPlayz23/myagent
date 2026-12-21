@@ -12,6 +12,7 @@ import (
 	modelcatalog "github.com/AlvinPlayz23/myagent/internal/models"
 	"github.com/AlvinPlayz23/myagent/internal/session"
 	"github.com/AlvinPlayz23/myagent/internal/skills"
+	"github.com/AlvinPlayz23/myagent/internal/subagent"
 )
 
 // kitPanelKind names the active inline panel in legacy key-precedence order.
@@ -37,6 +38,8 @@ func (m *model) kitPanelKind() string {
 		return "scope"
 	case m.tools.active:
 		return "tools"
+	case m.agents.mode == agentModePicker:
+		return "agents"
 	case m.keyFor.ID != "":
 		return "provider-key"
 	case m.providers.active:
@@ -75,6 +78,8 @@ func (m *model) KitPicker() (KitPickerState, bool) {
 		return m.kitScopePicker(), true
 	case "tools":
 		return m.kitToolsPicker(), true
+	case "agents":
+		return m.kitAgentsPicker(), true
 	case "provider-key":
 		return m.kitProviderKey(), true
 	case "providers":
@@ -98,7 +103,15 @@ func (m *model) kitModelPicker() KitPickerState {
 		if title == "" {
 			title = item.ID
 		}
-		desc := item.Ref()
+		// Show the provider-qualified ref on the row itself: the same model
+		// (e.g. GPT-5) is reachable directly and via OpenRouter, and the
+		// group header alone cannot tell those rows apart. The details pane
+		// still carries the ref for the selected row.
+		ref := item.Ref()
+		if title != ref {
+			title += " · " + ref
+		}
+		desc := ref
 		group := item.ProviderName
 		if group == "" {
 			group = item.Provider
@@ -240,7 +253,6 @@ func kitSessionItem(info session.Info, current, allDirs bool) KitPickerItem {
 	if current {
 		meta = append(meta, "● current")
 	}
-	meta = append(meta, sessionWhen(info.Modified))
 	if info.MessageCount > 0 {
 		meta = append(meta, fmt.Sprintf("%d msg%s", info.MessageCount, pluralS(info.MessageCount)))
 	}
@@ -377,6 +389,39 @@ func (m *model) kitToolsPicker() KitPickerState {
 		})
 	}
 	return state
+}
+
+func (m *model) kitAgentsPicker() KitPickerState {
+	runs := m.liveRuns()
+	state := KitPickerState{
+		Kind:         "agents",
+		Mode:         KitPickerList,
+		Title:        fmt.Sprintf("Agents running (%d)", len(runs)),
+		Hint:         "↑/↓ select, enter view, x abort, esc close",
+		ConfirmLabel: "view",
+	}
+	if len(runs) > 0 {
+		m.agents.clampSel(len(runs))
+		state.SelectedID = runs[m.agents.sel].TaskID
+	}
+	for _, info := range runs {
+		state.Items = append(state.Items, KitPickerItem{
+			ID:     info.TaskID,
+			Title:  shortID(info.TaskID) + " · " + truncateRunes(strings.Join(strings.Fields(info.Prompt), " "), 40),
+			Desc:   agentRowText(info),
+			Footer: info.Model,
+		})
+	}
+	return state
+}
+
+func kitAgentIndex(runs []subagent.RunInfo, id string) int {
+	for i, r := range runs {
+		if r.TaskID == id {
+			return i
+		}
+	}
+	return -1
 }
 
 func (m *model) kitProviderKey() KitPickerState {
@@ -572,6 +617,16 @@ func (m *model) KitPickerAccept(id string) tea.Cmd {
 			return nil
 		}
 		m.tools.sel = index
+	case "agents":
+		index := kitAgentIndex(m.liveRuns(), id)
+		if index < 0 {
+			return nil
+		}
+		if m.agents.sel == index {
+			m.openAgentDetail(id)
+			return nil
+		}
+		m.agents.sel = index
 	case "provider-key":
 		_, cmd := m.saveProviderKey()
 		return cmd
@@ -661,6 +716,8 @@ func (m *model) KitPickerCancel() tea.Cmd {
 		m.tools.close()
 		m.statusMsg = "Choose where to save the tool changes."
 		m.updateLayout()
+	case "agents":
+		m.closeAgentsPicker()
 	case "provider-key":
 		m.keyInput.Reset()
 		m.keyFor = modelcatalog.Provider{}
@@ -708,6 +765,22 @@ func (m *model) KitDock() KitDock {
 			Label: label,
 			Text:  strings.Join(strings.Fields(queued.display), " "),
 		})
+	}
+	// Agent strip: same dock stack as images/queued follow-ups, one row per
+	// running subagent. Hidden while the picker dialog or detail view owns
+	// the screen; the picker expansion replaces these rows' slot.
+	if m.agents.mode == agentModeStrip {
+		for _, info := range m.liveRuns() {
+			hint := "/agents"
+			if info.Aborting {
+				hint = "aborting…"
+			}
+			dock.Rows = append(dock.Rows, KitDockRow{
+				Label: shortID(info.TaskID),
+				Text:  agentRowText(info),
+				Hint:  hint,
+			})
+		}
 	}
 	return dock
 }

@@ -86,6 +86,15 @@ func convertResponsesInput(systemPrompt string, messages []types.Message) []any 
 	if systemPrompt != "" {
 		out = append(out, map[string]any{"role": "system", "content": systemPrompt})
 	}
+	// Backstop against orphaned tool results (e.g. an abort emit race that
+	// persisted a result whose assistant call never reached history): strict
+	// Responses providers reject a function_call_output with no preceding
+	// function_call of the same call_id, and the broken history would be
+	// resent on every turn. Track the calls actually emitted; skip outputs
+	// that match none of them (or an empty ID). The loop's history heal
+	// (dropOrphanToolResults) is the primary defense; this guards the wire.
+	called := map[string]bool{}
+	produced := map[string]bool{}
 	for _, m := range messages {
 		switch m.Role {
 		case types.RoleUser:
@@ -101,6 +110,13 @@ func convertResponsesInput(systemPrompt string, messages []types.Message) []any 
 				if c.Type != types.ContentToolCall {
 					continue
 				}
+				if c.ID == "" {
+					// Unpairable: an empty call_id can never match a result
+					// on strict providers. The loop mints IDs at ingestion;
+					// this only guards history written before that existed.
+					continue
+				}
+				called[c.ID] = true
 				args, _ := json.Marshal(c.Arguments)
 				out = append(out, map[string]any{
 					"type":      "function_call",
@@ -110,13 +126,14 @@ func convertResponsesInput(systemPrompt string, messages []types.Message) []any 
 				})
 			}
 		case types.RoleToolResult:
+			callID := m.ToolCallID
+			if callID == "" || !called[callID] || produced[callID] {
+				continue
+			}
+			produced[callID] = true
 			text := textOf(m.Content)
 			if text == "" {
 				text = "(no tool output)"
-			}
-			callID := m.ToolCallID
-			if callID == "" {
-				callID = m.ToolName
 			}
 			out = append(out, map[string]any{
 				"type":    "function_call_output",

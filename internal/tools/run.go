@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -62,8 +63,8 @@ func RunCaptured(ctx context.Context, command string, opts CaptureOptions) (Capt
 		cmd.Env = append(os.Environ(), opts.Env...)
 	}
 
-	stdout := newBoundedTail(bashMaxBufferedBytes, bashTrimSlack)
-	stderr := newBoundedTail(bashMaxBufferedBytes, bashTrimSlack)
+	stdout := newOutputCapture(bashHeadBytes, bashTailBytes, bashTrimSlack, 0)
+	stderr := newOutputCapture(bashHeadBytes, bashTailBytes, bashTrimSlack, 0)
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 
@@ -86,11 +87,11 @@ func RunCaptured(ctx context.Context, command string, opts CaptureOptions) (Capt
 		waitErr = nil
 	}
 
-	out, outDropped := stdout.snapshot()
-	errOut, errDropped := stderr.snapshot()
-	res.Stdout = out
-	res.Stderr = errOut
-	res.Truncated = outDropped > 0 || errDropped > 0
+	outSnap := stdout.snapshot()
+	errSnap := stderr.snapshot()
+	res.Stdout = capturedText(outSnap)
+	res.Stderr = capturedText(errSnap)
+	res.Truncated = outSnap.omitted > 0 || errSnap.omitted > 0
 	res.ExitCode = 0
 
 	if exitErr, ok := waitErr.(*exec.ExitError); ok {
@@ -105,4 +106,13 @@ func RunCaptured(ctx context.Context, command string, opts CaptureOptions) (Capt
 		res.Aborted = true
 	}
 	return res, nil
+}
+
+// capturedText joins the retained start and end of a stream, with a marker
+// when bytes between them were dropped.
+func capturedText(s captureSnapshot) string {
+	if s.omitted <= 0 {
+		return s.head + s.tail
+	}
+	return strings.TrimRight(s.head, "\n") + "\n[... output truncated ...]\n" + s.tail
 }

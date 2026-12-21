@@ -51,10 +51,6 @@ var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 const (
 	sessionPickerMaxVisible = 7
 	promptHistoryLimit      = 100
-
-	// sessionWhenWidth is the date column: "15:04" for today, "Jan 02" for
-	// this year and "Jan 06" for older sessions all fit inside it.
-	sessionWhenWidth = 6
 )
 
 type sessionPicker struct {
@@ -624,19 +620,23 @@ type model struct {
 	th     *theme
 	md     *mdRenderer
 
-	transcript      *transcript
-	viewport        streamViewport
-	input           textarea.Model
-	picker          commandPicker
-	skills          skillPicker
-	files           filePicker
-	sessions        sessionPicker
-	models          modelPicker
-	effort          effortPicker
-	providers       providerPicker
-	customize       customizePicker
-	tools           toolsPicker
-	scope           scopePicker
+	transcript *transcript
+	viewport   streamViewport
+	input      textarea.Model
+	picker     commandPicker
+	skills     skillPicker
+	files      filePicker
+	sessions   sessionPicker
+	models     modelPicker
+	effort     effortPicker
+	providers  providerPicker
+	customize  customizePicker
+	tools      toolsPicker
+	scope      scopePicker
+	// agents is the subagent strip/picker/detail state (agents.go). It lives
+	// beside the other pickers so panelHeight/renderPanel precedence reads
+	// in one place.
+	agents          agentsState
 	exportPick      exportPicker
 	exportName      textinput.Model
 	exportFormat    export.Format
@@ -655,6 +655,12 @@ type model struct {
 	kitHeight      int
 	kitViewportH   int
 	kitComposerRev int
+	// kitComposerW is the width the shell renders the composer at (the
+	// prompt column). Mouse cells arrive block-relative, so the model
+	// needs the same width to map them onto the typed prompt. It is NOT
+	// kitWidth: that is the narrower transcript content width, and using
+	// it here wraps the prompt at the wrong width.
+	kitComposerW int
 	// hideUsage collapses the right-hand usage rail. The shell hides its
 	// sidebar column when KitSidebar reports no rows.
 	hideUsage bool
@@ -673,16 +679,23 @@ type model struct {
 	startedAt       time.Time
 	statusMsg       string
 	selection       *textSelection
-	clipboardWrite  func(string) error
-	clipboardRead   func() (clipboardPayload, error)
-	clipboardBusy   bool
-	attachments     imageAttachments
-	promptHistory   []string
-	historyIndex    int // -1 means the composer is not browsing prompt history.
-	welcomeStyle    welcomeStyle
-	welcomeFrame    int
-	composerPlace   composerPlace
-	promptStyle     promptStyle
+	// composerSel is the composer-local selection in prompt-byte
+	// coordinates (composer_selection.go). It never aliases selection:
+	// a drag that starts in the composer copies only the typed prompt.
+	composerSel        *composerSelection
+	composerClickAt    time.Time
+	composerClickAtOff int
+	composerClickCount int
+	clipboardWrite     func(string) error
+	clipboardRead      func() (clipboardPayload, error)
+	clipboardBusy      bool
+	attachments        imageAttachments
+	promptHistory      []string
+	historyIndex       int // -1 means the composer is not browsing prompt history.
+	welcomeStyle       welcomeStyle
+	welcomeFrame       int
+	composerPlace      composerPlace
+	promptStyle        promptStyle
 
 	modelID string
 	cwd     string
@@ -770,6 +783,11 @@ type model struct {
 	mouseCapture bool
 	panelStartY  int // first view row of the inline panel slot
 	panelEndY    int // first view row past the panel slot
+	// Agent strip rows (legacy renderer): view-Y range + run index per row,
+	// recorded by View so a click on a strip row opens that child's detail.
+	stripStartY  int
+	stripEndY    int
+	stripRowRuns []int // run index per strip line (-1 = hint/footer row)
 	// inlineRowItems maps inline panel lines to item indices (-1 = meta
 	// row: headers, dividers, counts) relative to panelStartY.
 	inlineRowItems []int
@@ -785,11 +803,15 @@ type model struct {
 	// keepSelection preserves the highlight after a multi-click copy until
 	// the next click, scroll, resize, or esc.
 	keepSelection bool
-	pendingKey    string
-	pendingLabel  string
-	pendingStatus string
-	pendingUntil  time.Time
-	toastQueue    []string
+	// composerStartY/composerEndY bound the legacy composer's view rows,
+	// recorded by View so mouse drags map to the block that was painted.
+	composerStartY int
+	composerEndY   int
+	pendingKey     string
+	pendingLabel   string
+	pendingStatus  string
+	pendingUntil   time.Time
+	toastQueue     []string
 }
 
 // newModel constructs the root model.
@@ -1117,6 +1139,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.transcript.advanceThinkingRail()
 			refresh = true
 		}
+		if m.tickAgents() {
+			refresh = true
+		}
 		if m.showWelcome() && m.welcomeStyle.animated() {
 			m.welcomeFrame = (m.welcomeFrame + 1) % welcomeFrameCount
 			refresh = true
@@ -1165,6 +1190,7 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // onResize recomputes layout on a window-size change.
 func (m *model) onResize(w, h int) (tea.Model, tea.Cmd) {
+	m.clearComposerSelection()
 	m.width, m.height = w, h
 	// The ruled composer's growth budget derives from the terminal height, and
 	// its wrap width from the terminal width, so refit it before sizing the
@@ -1208,7 +1234,7 @@ func (m *model) composerHeight() int {
 func (m *model) fixedHeight() int { return chromeHeight + m.composerHeight() }
 
 func (m *model) viewportHeight() int {
-	height := m.height - m.fixedHeight() - m.panelHeight() - m.queuedFollowUpHeight() - m.attachmentHeight()
+	height := m.height - m.fixedHeight() - m.panelHeight() - m.queuedFollowUpHeight() - m.attachmentHeight() - m.agentsStripHeight()
 	return max(1, height)
 }
 
@@ -1259,6 +1285,9 @@ func (m *model) panelHeight() int {
 	}
 	if m.scope.active {
 		desired = m.scope.height()
+	}
+	if m.agents.mode == agentModePicker {
+		desired = m.agentsPickerHeight()
 	}
 	return min(desired, max(0, available))
 }
@@ -1467,6 +1496,63 @@ func (m *model) onKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if m.agents.mode == agentModePicker {
+		runs := m.liveRuns()
+		switch ks {
+		case "up":
+			m.agents.move(-1, len(runs))
+		case "down":
+			m.agents.move(1, len(runs))
+		case "enter":
+			if len(runs) > 0 {
+				m.agents.clampSel(len(runs))
+				m.openAgentDetail(runs[m.agents.sel].TaskID)
+			}
+		case "x":
+			m.abortAgentByIndex(m.agents.sel)
+			m.agents.clampSel(len(m.liveRuns()))
+		case "esc":
+			m.closeAgentsPicker()
+		case "ctrl+c":
+			// Preserve global quit/abort below.
+		default:
+			return m, nil
+		}
+		if ks != "ctrl+c" {
+			return m, nil
+		}
+	}
+	if m.agents.mode == agentModeDetail {
+		switch ks {
+		case "esc":
+			m.closeAgentDetail()
+			return m, nil
+		case "x":
+			m.abortAgentByIndex(-1)
+			return m, nil
+		case "ctrl+o":
+			if m.agents.viewTr != nil {
+				m.agents.viewTr.toggleExpand()
+			}
+			m.refreshViewport()
+			return m, nil
+		case "pgup":
+			m.viewport.ScrollUp(m.viewport.Height() / 2)
+			return m, nil
+		case "pgdown":
+			m.viewport.ScrollDown(m.viewport.Height() / 2)
+			return m, nil
+		case "ctrl+g":
+			if m.ready {
+				m.viewport.GotoBottom()
+			}
+			return m, nil
+		case "ctrl+c":
+			// Preserve global quit/abort below.
+		default:
+			return m, nil
+		}
+	}
 	if m.keyFor.ID != "" {
 		switch ks {
 		case "esc":
@@ -1579,8 +1665,10 @@ func (m *model) onKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		// Esc yields to sticky UI first: persistent selections, hover, and
 		// pending-confirms clear before the run aborts.
-		if m.selection != nil || m.hoverKind != hoverNone || m.pendingKey != "" {
+		if m.selection != nil || m.composerSel != nil || m.hoverKind != hoverNone || m.pendingKey != "" {
 			m.cancelSelection()
+			m.clearComposerSelection()
+			m.kitComposerRev++
 			m.clearHover()
 			m.disarmPending()
 			m.statusMsg = ""
@@ -1817,6 +1905,8 @@ func (m *model) scrollPicker(delta int) {
 		m.skills.move(delta)
 	case m.picker.active:
 		m.picker.move(delta)
+	case m.agents.mode == agentModePicker:
+		m.agents.move(delta, len(m.liveRuns()))
 	default:
 		return
 	}
@@ -1854,10 +1944,17 @@ func (m *model) onMouseClick(mouse tea.MouseClickMsg) (tea.Model, tea.Cmd) {
 	switch m.routeViewY(mouse.Y) {
 	case hitPanel:
 		return m.onPanelClick(mouse.Y)
+	case hitStrip:
+		return m.onStripClick(mouse.Y)
 	case hitBelow:
-		// Composer is always focused; footer is display-only.
+		// Presses inside the composer block start a prompt-local
+		// selection; the footer rows stay display-only.
+		if mouse.Y >= m.composerStartY && mouse.Y < m.composerEndY {
+			m.composerPress(mouse.Y-m.composerStartY, mouse.X, m.width)
+		}
 		return m, nil
 	}
+	m.clearComposerSelection()
 	point, ok := m.transcriptPoint(mouse.X, mouse.Y)
 	if !ok {
 		m.cancelSelection()
@@ -1891,6 +1988,25 @@ func (m *model) onWelcomeClick(row int) (tea.Model, tea.Cmd) {
 		m.syncPickers()
 		return m.submit(submitFollowUp)
 	}
+}
+
+// onStripClick opens the clicked agent's detail view (strip row -> run).
+// The hint footer row (-1) expands the strip into the picker list instead.
+func (m *model) onStripClick(y int) (tea.Model, tea.Cmd) {
+	idx := y - m.stripStartY
+	if idx < 0 || idx >= len(m.stripRowRuns) {
+		return m, nil
+	}
+	runs := m.liveRuns()
+	ri := m.stripRowRuns[idx]
+	if ri < 0 {
+		m.openAgentsPicker()
+		return m, nil
+	}
+	if ri < len(runs) {
+		m.openAgentDetail(runs[ri].TaskID)
+	}
+	return m, nil
 }
 
 // onPanelClick previews on first click and confirms on second click of the
@@ -1987,6 +2103,16 @@ func (m *model) confirmInlineRow(item int) (tea.Model, tea.Cmd) {
 		}
 		m.picker.sel = item
 		return m, nil
+	case m.agents.mode == agentModePicker:
+		if m.agents.sel == item {
+			runs := m.liveRuns()
+			if item >= 0 && item < len(runs) {
+				m.openAgentDetail(runs[item].TaskID)
+			}
+			return m, nil
+		}
+		m.agents.sel = item
+		return m, nil
 	default:
 		return m, nil
 	}
@@ -2005,8 +2131,16 @@ func (m *model) confirmExportPick() (tea.Model, tea.Cmd) {
 }
 
 func (m *model) onMouseMotion(mouse tea.MouseMotionMsg) (tea.Model, tea.Cmd) {
-	// Button-held motion extends a drag selection; anything else is hover.
+	// Button-held motion extends whichever drag is active: a composer
+	// drag copies only the typed prompt, a transcript drag (below).
 	if mouse.Button == tea.MouseLeft {
+		if m.composerSel != nil {
+			row := mouse.Y - m.composerStartY
+			if m.composerDrag(row, mouse.X, m.width) {
+				// View repaints the composer block with the highlight.
+			}
+			return m, nil
+		}
 		if m.selection == nil {
 			return m, nil
 		}
@@ -2024,6 +2158,13 @@ func (m *model) onMouseMotion(mouse tea.MouseMotionMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) onMouseRelease(mouse tea.MouseReleaseMsg) (tea.Model, tea.Cmd) {
+	if m.composerSel != nil {
+		if mouse.Button != tea.MouseLeft && mouse.Button != tea.MouseNone {
+			return m, nil
+		}
+		cmd := m.composerRelease(mouse.Y-m.composerStartY, mouse.X, m.width)
+		return m, cmd
+	}
 	if m.selection == nil || (mouse.Button != tea.MouseLeft && mouse.Button != tea.MouseNone) {
 		return m, nil
 	}
@@ -2045,6 +2186,28 @@ func (m *model) onMouseRelease(mouse tea.MouseReleaseMsg) (tea.Model, tea.Cmd) {
 			selection.anchor, selection.current = expandWord(lines, selection.anchor.row, selection.anchor.col)
 			selection.dragged = selection.current != selection.anchor
 		}
+	}
+	// A selection wholly inside one user bubble copies the sent message
+	// slice, never the rendered card chrome (bubble_selection.go),
+	// matching the kit path.
+	if text, ok := m.bubbleSelectedText(m.width, selection); ok {
+		text = strings.TrimRight(text, "\n")
+		if text == "" {
+			m.cancelSelection()
+			return m, nil
+		}
+		if err := m.clipboardWrite(text); err != nil {
+			m.statusMsg = "Could not copy selection: " + err.Error()
+			return m, nil
+		}
+		if m.clickCount >= 2 {
+			m.keepSelection = true
+			m.selection = &selection
+			m.refreshViewport()
+			return m, m.pushToast(fmt.Sprintf("Copied %d characters (selection kept).", len([]rune(text))))
+		}
+		m.cancelSelection()
+		return m, m.pushToast(fmt.Sprintf("Copied %d characters.", len([]rune(text))))
 	}
 	text := selectedRenderedText(content, selection)
 	if text == "" {
@@ -2097,6 +2260,13 @@ func (m *model) startClipboardRead() (tea.Model, tea.Cmd) {
 func (m *model) submit(mode submissionMode) (tea.Model, tea.Cmd) {
 	text := strings.TrimSpace(m.input.Value())
 	if text == "" && m.attachments.len() == 0 {
+		// Empty Enter with a live agent strip expands the strip into the
+		// navigable /agents list in the same slot — the "click through the
+		// small list" gesture, keyboard edition. Typing stays untouched:
+		// any non-empty draft submits normally.
+		if m.agents.mode == agentModeStrip && len(m.liveRuns()) > 0 && m.input.Value() == "" {
+			m.openAgentsPicker()
+		}
 		return m, nil
 	}
 	if m.clipboardBusy {
@@ -2268,7 +2438,7 @@ func (m *model) runCommand(text string) (tea.Model, tea.Cmd) {
 		m.statusMsg = err.Error()
 		return m, nil
 	}
-	if m.working && cmd.kind != commandThinking && cmd.kind != commandUsage && cmd.kind != commandPaste {
+	if m.working && cmd.kind != commandThinking && cmd.kind != commandUsage && cmd.kind != commandPaste && cmd.kind != commandAgents {
 		m.statusMsg = "Cancel the current run before using slash commands."
 		return m, nil
 	}
@@ -2331,6 +2501,8 @@ func (m *model) runCommand(text string) (tea.Model, tea.Cmd) {
 		m.updateLayout()
 	case commandTools:
 		m.openToolsPicker()
+	case commandAgents:
+		m.openAgentsPicker()
 	case commandSkills:
 		m.showSkills()
 	case commandCompact:
@@ -3121,11 +3293,23 @@ func (m *model) refreshViewport() {
 		return
 	}
 	atBottom := m.viewport.AtBottom()
-	content := m.transcript.render(m.width)
-	if m.showWelcome() {
-		content = m.renderWelcome()
+	var content string
+	if m.agents.mode == agentModeDetail && m.agents.viewTr != nil {
+		content = m.agents.viewTr.render(m.width)
+		if header := m.agentDetailHeader(); header != "" {
+			content = header + "\n" + content
+		}
 	} else {
-		content = renderTextSelection(content, m.selection, m.th.selection)
+		content = m.transcript.render(m.width)
+		if m.showWelcome() {
+			content = m.renderWelcome()
+		} else if m.selection != nil {
+			if painted := m.paintBubbleSelection(content, m.width, *m.selection); painted != content {
+				content = painted
+			} else {
+				content = renderTextSelection(content, m.selection, m.th.selection)
+			}
+		}
 	}
 	m.viewport.SetContent(content)
 	if m.selection == nil && atBottom {
@@ -3680,12 +3864,30 @@ func (m *model) View() tea.View {
 	if queued := m.renderQueuedFollowUps(); queued != "" {
 		sb.WriteString(queued)
 		sb.WriteByte('\n')
+		y += strings.Count(queued, "\n") + 1
 	}
 	if attachments := m.attachments.render(m.th, m.width); attachments != "" {
 		sb.WriteString(attachments)
 		sb.WriteByte('\n')
+		y += strings.Count(attachments, "\n") + 1
 	}
-	sb.WriteString(m.renderComposer())
+	// Agent strip: passive dock rows in the same above-composer stack.
+	// Hidden while the picker (panel slot) or detail view owns the screen.
+	m.stripStartY, m.stripEndY = -1, -1
+	m.stripRowRuns = m.stripRowRuns[:0]
+	if m.agents.mode == agentModeStrip {
+		if strip := m.renderAgentsStrip(); strip != "" {
+			sb.WriteString(strip)
+			sb.WriteByte('\n')
+			m.stripStartY = y
+			m.stripEndY = y + strings.Count(strip, "\n") + 1
+			y = m.stripEndY
+		}
+	}
+	m.composerStartY = y
+	composer := m.renderComposerAt(m.width)
+	sb.WriteString(composer)
+	m.composerEndY = y + strings.Count(composer, "\n") + 1
 	sb.WriteByte('\n')
 	sb.WriteString(m.footer())
 
@@ -3709,6 +3911,8 @@ func (m *model) View() tea.View {
 // renderComposer draws the textarea with the chrome its prompt style calls for:
 // a rounded box for the default style, framing rules for the ruled style. The
 // box border lights up with the accent color while the composer is focused.
+// A composer-local selection highlight (composer_selection.go) is painted
+// over the text rows; chrome rows are never highlighted.
 func (m *model) renderComposer() string {
 	return m.renderComposerAt(m.width)
 }
@@ -3787,6 +3991,9 @@ func (m *model) renderPanel() string {
 	}
 	if m.scope.active {
 		return m.renderScopePicker()
+	}
+	if m.agents.mode == agentModePicker {
+		return m.renderAgentsPicker()
 	}
 	if m.keyFor.ID != "" {
 		return m.renderProviderKeyEntry()
@@ -4197,27 +4404,11 @@ func (m *model) sessionPickerRowMeta(info session.Info) []string {
 	return out
 }
 
-// sessionWhen formats a session timestamp for the picker's date column. Recent
-// sessions get a clock time, and anything older a date, so the column stays a
-// fixed width and titles line up down the list.
-func sessionWhen(t time.Time) string {
-	now := time.Now()
-	local := t.Local()
-	switch {
-	case local.Year() == now.Year() && local.YearDay() == now.YearDay():
-		return local.Format("15:04")
-	case local.Year() == now.Year():
-		return local.Format("Jan 02")
-	default:
-		return local.Format("Jan 06")
-	}
-}
-
-// sessionRowLine renders one picker row: cursor gutter, date column, title, and
-// a right-aligned muted meta column.
+// sessionRowLine renders one picker row: cursor gutter, title, and a
+// right-aligned muted meta column.
 //
 // The selected and hovered rows are painted with a single style so the
-// highlight covers the whole line; unselected rows mix a muted date/meta with
+// highlight covers the whole line; unselected rows mix a muted meta with
 // the base title color to keep the titles as the thing that reads first.
 func (m *model) sessionRowLine(info session.Info, selected, hovered bool) string {
 	width := max(1, m.width)
@@ -4228,37 +4419,32 @@ func (m *model) sessionRowLine(info session.Info, selected, hovered bool) string
 	case hovered:
 		style = m.th.rowHover
 	}
-	when := sessionWhen(info.Modified)
-	prefix := gutter + fmt.Sprintf("%-*s", sessionWhenWidth, when) + "  "
-
 	// Wear down the meta column rather than the title: an unreadable title
 	// makes the picker useless, a missing message count does not.
 	const minTitleWidth = 16
 	meta := ""
 	for _, candidate := range m.sessionPickerRowMeta(info) {
-		if width-lipgloss.Width(prefix)-lipgloss.Width(candidate)-2 >= minTitleWidth {
+		if width-lipgloss.Width(gutter)-lipgloss.Width(candidate)-2 >= minTitleWidth {
 			meta = candidate
 		}
 	}
 
-	avail := width - lipgloss.Width(prefix)
+	avail := width - lipgloss.Width(gutter)
 	if meta != "" {
 		avail -= lipgloss.Width(meta) + 2
 	}
 	title := ansi.Truncate(m.sessionPickerRowTitle(info), max(1, avail), "…")
-	body := prefix + title
+	body := gutter + title
 	if meta == "" {
 		if selected || hovered {
 			return style.MaxWidth(width).Render(body)
 		}
-		return gutter + m.th.muted.Render(fmt.Sprintf("%-*s", sessionWhenWidth, when)) + "  " +
-			m.th.cmdPickerItem.Render(title)
+		return gutter + m.th.cmdPickerItem.Render(title)
 	}
 	if selected || hovered {
 		return style.MaxWidth(width).Render(padBetween(body, meta, width))
 	}
-	line := gutter + m.th.muted.Render(fmt.Sprintf("%-*s", sessionWhenWidth, when)) + "  " +
-		m.th.cmdPickerItem.Render(title)
+	line := gutter + m.th.cmdPickerItem.Render(title)
 	return padBetween(line, m.th.muted.Render(meta), width)
 }
 

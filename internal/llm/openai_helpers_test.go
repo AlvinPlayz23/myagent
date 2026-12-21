@@ -277,10 +277,40 @@ func TestConvertMessagesMovesToolResultImagesToFollowingUserMessage(t *testing.T
 
 func TestConvertMessagesGroupsParallelToolResultsBeforeImages(t *testing.T) {
 	got := convertMessages("", []types.Message{
+		{Role: types.RoleAssistant, Content: []types.ContentBlock{
+			{Type: types.ContentToolCall, ID: "one", Name: "read"},
+			{Type: types.ContentToolCall, ID: "two", Name: "read"},
+		}},
 		{Role: types.RoleToolResult, ToolCallID: "one", Content: []types.ContentBlock{types.ImageBlock("b25l", "image/png")}},
 		{Role: types.RoleToolResult, ToolCallID: "two", Content: []types.ContentBlock{types.TextBlock("two")}},
 	})
-	if len(got) != 3 || got[0].Role != "tool" || got[1].Role != "tool" || got[2].Role != "user" {
+	if len(got) != 4 || got[0].Role != "assistant" || got[1].Role != "tool" || got[2].Role != "tool" || got[3].Role != "user" {
 		t.Fatalf("message roles/order = %#v", got)
+	}
+}
+
+func TestConvertMessagesDropsOrphanToolResults(t *testing.T) {
+	got := convertMessages("", []types.Message{
+		{Role: types.RoleAssistant, Content: []types.ContentBlock{{Type: types.ContentToolCall, ID: "call-1", Name: "read"}}},
+		{Role: types.RoleToolResult, ToolCallID: "ghost", Content: []types.ContentBlock{types.TextBlock("orphan output")}},
+		{Role: types.RoleToolResult, ToolCallID: "call-1", Content: []types.ContentBlock{types.TextBlock("real output")}},
+		{Role: types.RoleToolResult, ToolCallID: "call-1", Content: []types.ContentBlock{types.TextBlock("duplicate output")}},
+		{Role: types.RoleToolResult, ToolName: "read", Content: []types.ContentBlock{types.TextBlock("nameless output")}},
+		// An assistant turn whose only tool call has an empty ID is still
+		// emitted (as a bare assistant message); it just produces no
+		// tool_calls entry and can never pair with a result.
+		{Role: types.RoleAssistant, Content: []types.ContentBlock{
+			{Type: types.ContentText, Text: "still working"},
+			{Type: types.ContentToolCall, Name: "read"},
+		}},
+	})
+	if len(got) != 3 {
+		t.Fatalf("messages = %#v, want assistant + paired tool + text assistant", got)
+	}
+	if got[0].Role != "assistant" || len(got[0].ToolCalls) != 1 || got[1].Role != "tool" || got[1].ToolCallID != "call-1" || got[1].Content != "real output" {
+		t.Fatalf("messages = %#v", got)
+	}
+	if got[2].Role != "assistant" || got[2].Content != "still working" || len(got[2].ToolCalls) != 0 {
+		t.Fatalf("third message = %#v, want text-only assistant without tool_calls", got[2])
 	}
 }

@@ -1,5 +1,7 @@
 # Go build artifacts
 *.exe
+oppi/
+2desktop/
 *.exe~
 *.dll
 *.so

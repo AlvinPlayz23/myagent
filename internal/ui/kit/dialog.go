@@ -1241,20 +1241,70 @@ func (s *DialogSelect) FocusTarget() *FocusTarget { return s.target }
 // SelectRows ranks items for query and groups them under header rows. Query
 // matching weights the title 2x against the description, per §3.0.D.
 // OpenCode: dialog-select fuzzy filter with title weighting.
+//
+// Grouped items keep their groups intact: the score only orders rows within
+// a group, so a header is emitted once per provider instead of repeating
+// whenever the global ranking interleaves groups (OpenRouter has hundreds
+// of models whose scores would otherwise alternate with every other
+// provider's). Ungrouped items rank globally, as before.
+//
+// Matching is two-tier: when any item contains the query as an exact
+// substring, only those items are kept. The subsequence (fuzzy) tier runs
+// only when nothing matches exactly, so searching "gpt" cannot surface
+// "Gemini" via scattered letters in its ref.
 func SelectRows(items []SelectItem, query string) []ListRow {
 	type scored struct {
 		item  SelectItem
 		score int
+		group int // first-appearance index of the group among kept items
+		seq   int // original position; orders ungrouped rows and breaks ties
+	}
+	if strings.TrimSpace(query) != "" && itemsHaveSubstringMatch(items, query) {
+		filtered := make([]SelectItem, 0, len(items))
+		for _, it := range items {
+			if _, sub := substringScore(query, it); sub {
+				filtered = append(filtered, it)
+			}
+		}
+		items = filtered
 	}
 	kept := make([]scored, 0, len(items))
-	for _, it := range items {
+	groupIdx := make(map[string]int)
+	for seq, it := range items {
 		sc, ok := scoreItem(query, it)
 		if !ok {
 			continue
 		}
-		kept = append(kept, scored{item: it, score: sc})
+		gi := -1
+		if it.Group != "" {
+			if v, seen := groupIdx[it.Group]; seen {
+				gi = v
+			} else {
+				gi = len(groupIdx)
+				groupIdx[it.Group] = gi
+			}
+		}
+		kept = append(kept, scored{item: it, score: sc, group: gi, seq: seq})
 	}
-	sort.SliceStable(kept, func(i, j int) bool { return kept[i].score > kept[j].score })
+	sort.SliceStable(kept, func(i, j int) bool {
+		a, b := kept[i], kept[j]
+		if a.group >= 0 || b.group >= 0 {
+			// Grouped rows stay together; ungrouped rows form their own
+			// leading block (gi == -1 sorts first), mirroring the old
+			// "no header" flat prefix.
+			if a.group != b.group {
+				return a.group < b.group
+			}
+			if a.score != b.score {
+				return a.score > b.score
+			}
+			return a.seq < b.seq
+		}
+		if a.score != b.score {
+			return a.score > b.score
+		}
+		return a.seq < b.seq
+	})
 	rows := make([]ListRow, 0, len(kept)+2)
 	group := ""
 	for _, s := range kept {
@@ -1274,10 +1324,18 @@ func SelectRows(items []SelectItem, query string) []ListRow {
 	return rows
 }
 
-// scoreItem returns the weighted score for one item.
+// scoreItem returns the weighted score for one item. An exact substring
+// match in a field is scored far above a scattered subsequence match, and
+// SelectRows drops the subsequence tier entirely when any substring match
+// exists, so searching "gpt" cannot surface "Gemini" via letters hiding in
+// a long provider-qualified ref, and searching a provider name does not
+// match every model whose ref merely contains its letters in order.
 func scoreItem(query string, it SelectItem) (int, bool) {
 	if strings.TrimSpace(query) == "" {
 		return 0, true
+	}
+	if sc, sub := substringScore(query, it); sub {
+		return sc, true
 	}
 	titleScore, titleOK := fuzzyScore(query, it.Title)
 	descScore, descOK := fuzzyScore(query, it.Desc)
@@ -1286,6 +1344,40 @@ func scoreItem(query string, it SelectItem) (int, bool) {
 		return 0, false
 	}
 	return 2*titleScore + max(descScore, identityScore), true
+}
+
+// substringScore scores an exact (case-insensitive) substring match of the
+// query in the title, description, or identity (ID+group). The second return
+// reports whether any field contained the query.
+func substringScore(query string, it SelectItem) (int, bool) {
+	q := strings.ToLower(query)
+	titleSub := strings.Contains(strings.ToLower(it.Title), q)
+	descSub := strings.Contains(strings.ToLower(it.Desc), q)
+	identitySub := strings.Contains(strings.ToLower(it.ID+" "+it.Group), q)
+	if !titleSub && !descSub && !identitySub {
+		return 0, false
+	}
+	score := 1000
+	if titleSub {
+		score += 200 * len([]rune(query))
+	}
+	if descSub {
+		score += 100 * len([]rune(query))
+	}
+	if identitySub {
+		score += 50 * len([]rune(query))
+	}
+	return score, true
+}
+
+// itemsHaveSubstringMatch reports whether any item matches query exactly.
+func itemsHaveSubstringMatch(items []SelectItem, query string) bool {
+	for _, it := range items {
+		if _, ok := substringScore(query, it); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // fuzzyScore is a minimal fuzzysort-style subsequence score: +1 per match, +2

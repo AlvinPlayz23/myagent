@@ -108,6 +108,38 @@ func TestResponsesToolCallStreams(t *testing.T) {
 	}
 }
 
+func TestConvertResponsesInputDropsOrphanToolResults(t *testing.T) {
+	out := convertResponsesInput("", []types.Message{
+		{Role: types.RoleAssistant, Content: []types.ContentBlock{
+			{Type: types.ContentToolCall, ID: "call_1", Name: "read"},
+			{Type: types.ContentToolCall, Name: "write"}, // empty ID: unpairable, dropped
+		}},
+		{Role: types.RoleToolResult, ToolCallID: "call_1", ToolName: "read", Content: []types.ContentBlock{types.TextBlock("file contents")}},
+		{Role: types.RoleToolResult, ToolCallID: "call_ghost", ToolName: "bash", Content: []types.ContentBlock{types.TextBlock("orphan output")}},
+		{Role: types.RoleToolResult, ToolCallID: "call_1", ToolName: "read", Content: []types.ContentBlock{types.TextBlock("duplicate output")}},
+		{Role: types.RoleToolResult, ToolName: "read", Content: []types.ContentBlock{types.TextBlock("nameless output")}},
+	})
+	var calls, outputs []string
+	for _, item := range out {
+		m, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		switch m["type"] {
+		case "function_call":
+			calls = append(calls, fmt.Sprint(m["call_id"]))
+		case "function_call_output":
+			outputs = append(outputs, fmt.Sprint(m["call_id"])+":"+fmt.Sprint(m["output"]))
+		}
+	}
+	if len(calls) != 1 || calls[0] != "call_1" {
+		t.Fatalf("function_calls = %v, want [call_1]", calls)
+	}
+	if len(outputs) != 1 || outputs[0] != "call_1:file contents" {
+		t.Fatalf("function_call_outputs = %v, want [call_1:file contents]", outputs)
+	}
+}
+
 func TestResponsesHTTPErrorCarriesHint(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

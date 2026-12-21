@@ -60,8 +60,9 @@ type Details struct {
 	Usage     *types.Usage `json:"usage,omitempty"`
 }
 
-// Tool implements tools.Tool. It holds no per-call mutable state, so parallel
-// calls are safe.
+// Tool implements tools.Tool. Parallel calls share the live-run registry
+// below (guarded by runsMu); everything else is immutable after New, so
+// concurrent Execute/PrepareBackground calls stay race-free.
 type Tool struct {
 	cwd     string
 	resolve ResolveFunc
@@ -69,6 +70,12 @@ type Tool struct {
 
 	mu   sync.RWMutex
 	base func() agent.Config
+
+	// Live registry of background runs, newest last. The TUI polls it for
+	// the dock strip / /agents picker; finished entries prune on delivery.
+	runsMu sync.Mutex
+	runs   []*liveRun
+	byID   map[string]*liveRun
 }
 
 // Option configures a Tool.
@@ -83,7 +90,7 @@ func WithBase(f func() agent.Config) Option { return func(t *Tool) { t.base = f 
 // nil here and supplied later with SetBase (the registry is built before the
 // frontend owns its config).
 func New(opts ...Option) *Tool {
-	t := &Tool{timeout: DefaultTimeout}
+	t := &Tool{timeout: DefaultTimeout, byID: map[string]*liveRun{}}
 	for _, o := range opts {
 		o(t)
 	}
@@ -222,7 +229,7 @@ func (t *Tool) Execute(ctx context.Context, _ string, args map[string]any) (*typ
 	if err != nil {
 		return nil, err
 	}
-	rep := t.runPrepared(ctx, p, newTaskID(), "")
+	rep := t.runPrepared(ctx, p, newTaskID(), "", nil)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -253,6 +260,12 @@ type AckDetails struct {
 // PrepareBackground implements agent.BackgroundTool. It validates arguments
 // and snapshots the parent config synchronously, starts nothing, and returns
 // a task whose Run produces the system-generated completion message.
+//
+// The run is registered live here (before the scheduler starts it) so the
+// TUI strip can show it immediately; Run installs the per-task cancel on
+// the live record and runPrepared records every event into it. The entry
+// prunes when the completion is delivered (Run returns) — see Suppress and
+// the prune calls in Run/OnError.
 func (t *Tool) PrepareBackground(_ context.Context, callID string, args map[string]any, parent agent.Config) (*agent.BackgroundTask, error) {
 	p, err := t.prepare(args, parent)
 	if err != nil {
@@ -260,6 +273,9 @@ func (t *Tool) PrepareBackground(_ context.Context, callID string, args map[stri
 	}
 	id := newTaskID()
 	p.cfg.Model.SessionID = id
+	rep0 := t.newReport(p, id, callID)
+	live := newLiveRun(id, p.prompt, modelRef(rep0.Provider, rep0.Model), rep0.Effort)
+	t.registerLive(live)
 	ack := types.TextResult(fmt.Sprintf(
 		"Subagent task %s started in the background (model %s). It runs concurrently; its full "+
 			"report will arrive automatically as a system-generated message when it finishes. "+
@@ -269,7 +285,9 @@ func (t *Tool) PrepareBackground(_ context.Context, callID string, args map[stri
 		ID:  id,
 		Ack: ack,
 		Run: func(ctx context.Context) (types.Message, error) {
-			return completionMessage(t.runPrepared(ctx, p, id, callID)), nil
+			msg := completionMessage(t.runPrepared(ctx, p, id, callID, live))
+			t.pruneLive(id)
+			return msg, nil
 		},
 		OnError: func(err error) types.Message {
 			rep := t.newReport(p, id, callID)
@@ -281,6 +299,8 @@ func (t *Tool) PrepareBackground(_ context.Context, callID string, args map[stri
 				rep.Status = StatusCancelled
 			}
 			rep.EndedAt = time.Now().UnixMilli()
+			live.finish(rep.Status, rep.Error)
+			t.pruneLive(id)
 			return completionMessage(rep)
 		},
 		// An aborted child has no result to report: its notice would only say
@@ -319,10 +339,19 @@ func (t *Tool) newReport(p *prepared, id, callID string) TaskReport {
 
 // runPrepared executes the child and returns its full public report. Failures
 // are reported (with any partial trajectory), not returned as errors.
-func (t *Tool) runPrepared(ctx context.Context, p *prepared, id, callID string) TaskReport {
+// When live is non-nil (background path), every event is also recorded into
+// it and its per-task cancel wraps the timeout context, so a UI abort
+// cancels only this child — never the parent run or siblings.
+func (t *Tool) runPrepared(ctx context.Context, p *prepared, id, callID string, live *liveRun) TaskReport {
 	rep := t.newReport(p, id, callID)
 	runCtx, cancel := context.WithTimeout(ctx, p.timeout)
 	defer cancel()
+	if live != nil {
+		childCtx, childCancel := context.WithCancel(runCtx)
+		defer childCancel()
+		live.setCancel(childCancel)
+		runCtx = childCtx
+	}
 	// Stamp subagent provenance onto every hook payload this run emits: the
 	// child shares the parent dispatcher, so hooks need a way to tell the
 	// runs apart (and prompt.submit must not look like a user prompt).
@@ -335,6 +364,9 @@ func (t *Tool) runPrepared(ctx context.Context, p *prepared, id, callID string) 
 	details := Details{Model: p.cfg.Model.ID, Effort: string(p.cfg.Effort)}
 	traj := newTrajectory()
 	msgs, runErr := runLoop(runCtx, p.cfg, p.prompt, &details, func(ev types.AgentEvent) {
+		if live != nil {
+			live.record(ev)
+		}
 		switch ev.Type {
 		case types.EventMessageEnd:
 			if ev.Message != nil {
@@ -354,6 +386,10 @@ func (t *Tool) runPrepared(ctx context.Context, p *prepared, id, callID string) 
 	text := lastAssistantText(msgs)
 	rep.Status = StatusCompleted
 	switch {
+	case live != nil && liveWasAborted(live):
+		// User aborted this child from the TUI: the suppressed-cancel
+		// path — status cancelled, no completion reaches the parent.
+		rep.Status, rep.Error = StatusCancelled, "aborted"
 	case ctx.Err() != nil:
 		rep.Status, rep.Error = StatusCancelled, "cancelled"
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
@@ -376,6 +412,9 @@ func (t *Tool) runPrepared(ctx context.Context, p *prepared, id, callID string) 
 	rep.FinalResult = truncateUTF8(text, maxResultBytes)
 	rep.Turns, rep.ToolCallsN, rep.Usage = details.Turns, details.ToolCalls, details.Usage
 	rep.EndedAt = time.Now().UnixMilli()
+	if live != nil {
+		live.finish(rep.Status, rep.Error)
+	}
 	return rep
 }
 
@@ -477,4 +516,104 @@ func orDefault(s, d string) string {
 		return d
 	}
 	return s
+}
+
+// modelRef renders "provider/model" when a provider is known.
+func modelRef(provider, model string) string {
+	if provider != "" {
+		return provider + "/" + model
+	}
+	return model
+}
+
+func liveWasAborted(r *liveRun) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.aborting
+}
+
+// --- live run registry (TUI strip / picker / detail view) ---
+
+func (t *Tool) registerLive(r *liveRun) {
+	t.runsMu.Lock()
+	if t.byID == nil {
+		t.byID = map[string]*liveRun{}
+	}
+	t.byID[r.id] = r
+	t.runs = append(t.runs, r)
+	t.runsMu.Unlock()
+}
+
+func (t *Tool) pruneLive(id string) {
+	t.runsMu.Lock()
+	delete(t.byID, id)
+	for i, r := range t.runs {
+		if r.id == id {
+			t.runs = append(t.runs[:i], t.runs[i+1:]...)
+			break
+		}
+	}
+	t.runsMu.Unlock()
+}
+
+// LiveRuns snapshots every registered run, oldest first. The slice is a
+// fresh copy; safe from any goroutine (tick, render, key handling).
+func (t *Tool) LiveRuns() []RunInfo {
+	t.runsMu.Lock()
+	runs := append([]*liveRun(nil), t.runs...)
+	t.runsMu.Unlock()
+	out := make([]RunInfo, 0, len(runs))
+	for _, r := range runs {
+		out = append(out, r.snapshot())
+	}
+	return out
+}
+
+// LiveSnapshot returns one run by task id, or false when unknown/pruned.
+func (t *Tool) LiveSnapshot(id string) (RunInfo, bool) {
+	t.runsMu.Lock()
+	r := t.byID[id]
+	t.runsMu.Unlock()
+	if r == nil {
+		return RunInfo{}, false
+	}
+	return r.snapshot(), true
+}
+
+// AbortRun cancels one background subagent by task id. It reports false
+// when the id is unknown (already pruned). Aborting never touches the
+// parent run or sibling subagents: only this child's context is cancelled.
+func (t *Tool) AbortRun(id string) bool {
+	t.runsMu.Lock()
+	r := t.byID[id]
+	t.runsMu.Unlock()
+	if r == nil {
+		return false
+	}
+	return r.abort()
+}
+
+// RegisterRunForTest registers a bare live run (no child goroutine) so TUI
+// and registry tests can exercise strip/picker/detail rendering against a
+// real Tool. The run has no cancel func: AbortRun still marks it aborting.
+func (t *Tool) RegisterRunForTest(id, prompt, model string) {
+	r := newLiveRun(id, prompt, model, "")
+	t.registerLive(r)
+}
+
+// SeedTrajectoryForTest appends public messages (and bumps the run's
+// revision) so detail-view tests can render a child without a provider.
+func (t *Tool) SeedTrajectoryForTest(id string, msgs []PublicMessage) {
+	t.runsMu.Lock()
+	r := t.byID[id]
+	t.runsMu.Unlock()
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	for _, pm := range msgs {
+		r.addLocked(pm)
+	}
+	r.rev++
+	r.mu.Unlock()
 }

@@ -233,8 +233,17 @@ func (s *ServerSession) startRun(action func(*agent.Loop, context.Context) error
 			select {
 			case s.events <- Event{SessionID: s.id, AgentEvent: &evCopy}:
 				return nil
+			default:
+			}
+			// Cancelled mid-delivery after persist succeeded: accepting the
+			// event keeps session file and loop history in sync (see the TUI
+			// runner). The loop stops itself on cancellation; a slow/absent
+			// consumer sheds the frame instead of corrupting history.
+			select {
+			case s.events <- Event{SessionID: s.id, AgentEvent: &evCopy}:
+				return nil
 			case <-sctx.Done():
-				return sctx.Err()
+				return nil
 			}
 		}
 		loop := agent.New(cfg, history, sink)

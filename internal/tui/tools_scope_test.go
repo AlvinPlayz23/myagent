@@ -135,7 +135,6 @@ func TestScopeExitWritesNothing(t *testing.T) {
 	}
 }
 
-
 // TestScopePanelRendersBothChoices confirms the panel offers both scopes and
 // marks session scope unavailable when no store is wired.
 func TestScopePanelRendersBothChoices(t *testing.T) {

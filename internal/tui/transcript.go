@@ -48,6 +48,12 @@ const (
 // tool shares it because the dot already carries state, not tool kind.
 var toolAnimFrames = []string{"◐", "◓", "◑", "◒"}
 
+// toolDotGlyph is the shared solid-dot status mark: completed tools/agents
+// render it in success colour, failed ones reuse it in error red (see
+// renderTool / runGlyph) instead of a default ✗. Sharing one glyph keeps
+// state purely a colour read, with the row's verb + "error" meta confirming.
+const toolDotGlyph = "●"
+
 const (
 	blockUser blockKind = iota
 	blockAssistant
@@ -659,7 +665,7 @@ func (t *transcript) renderTool(b *block, width int) string {
 		status = t.animationGlyphFor(b.toolName)
 	case b.toolErr:
 		statusStyle = t.th.toolError
-		status = "✗"
+		status = toolDotGlyph
 	default:
 		statusStyle = t.th.toolSuccess
 		status = view.icon
@@ -772,7 +778,7 @@ func (t *transcript) toolMetaWith(b *block, extra []string) string {
 		return ""
 	}
 	if b.toolErr {
-		// The ✗ marker already carries the failure; the word stays plain so the
+		// The red dot marker already carries the failure; the word stays plain so the
 		// row can be wrapped and dimmed as one string.
 		return "error"
 	}
