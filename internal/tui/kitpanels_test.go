@@ -86,7 +86,7 @@ func TestKitPanelProjections(t *testing.T) {
 		if len(state.Items) != len(effortChoices) || state.SelectedID != "4" {
 			t.Fatalf("items/selected = %d/%q, want %d/4", len(state.Items), state.SelectedID, len(effortChoices))
 		}
-		if !strings.Contains(state.Items[4].Desc, "(current)") {
+		if !strings.Contains(state.Items[4].Desc, "← current") {
 			t.Fatalf("current marker missing from %q", state.Items[4].Desc)
 		}
 	})

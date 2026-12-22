@@ -255,6 +255,14 @@ func tokensForPalette(p paletteColors) Tokens {
 	warning := fixedColor(p.Warning)
 	failure := fixedColor(p.Error)
 	selectionText := bestContrast(primary.Light, text.Light, bg.Light)
+	roleUser := fixedColor(p.Primary)
+	shellMode := fixedColor(p.Accent)
+	if p.Primary == "" {
+		roleUser = primary
+	}
+	if p.Accent == "" {
+		shellMode = accent
+	}
 
 	tok := func(c adaptiveColor) Token { return newToken(c, bg) }
 	feedback := func(c adaptiveColor) FeedbackText {
@@ -272,6 +280,8 @@ func tokensForPalette(p paletteColors) Tokens {
 			Strong:    tok(text),
 			Selection: tok(selectionText),
 			Inverse:   tok(bestContrast(secondary.Light, text.Light, bg.Light)),
+			RoleUser:  tok(roleUser),
+			ShellMode: tok(shellMode),
 			Feedback: TextFeedbackTokens{
 				Error: feedback(failure), Warning: feedback(warning),
 				Success: feedback(success), Info: feedback(secondary),

@@ -154,12 +154,9 @@ const (
 	composerPlaceBottom composerPlace = "bottom"
 )
 
-func normalizeComposerPlace(value string) composerPlace {
-	if composerPlace(value) == composerPlaceBottom {
-		return composerPlaceBottom
-	}
-	return composerPlaceCenter
-}
+// normalizeComposerPlace always pins the composer to the bottom: it is
+// universally positioned on every screen, including the empty-session screen.
+func normalizeComposerPlace(string) composerPlace { return composerPlaceBottom }
 
 type composerPlaceChoice struct {
 	place       composerPlace
@@ -168,7 +165,6 @@ type composerPlaceChoice struct {
 }
 
 var composerPlaceChoices = []composerPlaceChoice{
-	{place: composerPlaceCenter, label: "Centered", description: "composer rides with the startup art"},
 	{place: composerPlaceBottom, label: "Bottom", description: "composer pinned above the status line"},
 }
 
@@ -178,6 +174,9 @@ type promptStyle string
 const (
 	promptDefault promptStyle = "default"
 	promptRuled   promptStyle = "ruled"
+	// promptBoxed is the kimi-code composer: a rounded frame on every line with
+	// a > prompt symbol injected into the first content line.
+	promptBoxed promptStyle = "boxed"
 )
 
 type promptChoice struct {
@@ -187,46 +186,26 @@ type promptChoice struct {
 }
 
 var promptChoices = []promptChoice{
-	{style: promptDefault, label: "Default", description: "(default) raised panel that grows with input"},
+	{style: promptBoxed, label: "Boxed", description: "(default) kimi-style rounded frame with a > prompt"},
 	{style: promptRuled, label: "Ruled", description: "one line framed by a rule above and below"},
+	{style: promptDefault, label: "Classic", description: "raised panel that grows with input"},
 }
 
-// toolDisplay selects how consecutive tool calls appear in the transcript.
-// Grouped is the default: a run of completed, successful calls collapses into
-// one summary. Separate keeps every call as its own state row.
-type toolDisplay string
+// toolDisplay is the model's saved tool density setting (compact / balanced /
+// detailed), replacing the legacy Grouped/Separate pair.
+type toolDisplay = toolDensity
 
-const (
-	toolDisplayGrouped  toolDisplay = "grouped"
-	toolDisplaySeparate toolDisplay = "separate"
-)
+func normalizeToolDisplay(value string) toolDensity { return normalizeToolDensity(value) }
 
-type toolDisplayChoice struct {
-	style       toolDisplay
-	label       string
-	description string
-}
-
-var toolDisplayChoices = []toolDisplayChoice{
-	{style: toolDisplayGrouped, label: "Grouped", description: "(default) summarize consecutive tool calls"},
-	{style: toolDisplaySeparate, label: "Separate", description: "show every tool call with its own state"},
-}
-
-func normalizeToolDisplay(value string) toolDisplay {
-	for _, choice := range toolDisplayChoices {
-		if choice.style == toolDisplay(value) {
-			return choice.style
-		}
-	}
-	return toolDisplayGrouped
-}
-
-// userAlign selects chat-style right bubbles or the classic full-width card.
+// userAlign selects the kimi flat user line (default) or the right-aligned
+// chat bubble availability option on wide terminals.
 type userAlign string
 
 const (
+	userAlignLine  userAlign = "line"
 	userAlignRight userAlign = "right"
-	userAlignLeft  userAlign = "left"
+	// userAlignLeft is kept as a legacy alias that normalizes to line.
+	userAlignLeft userAlign = "left"
 )
 
 type userAlignChoice struct {
@@ -236,17 +215,17 @@ type userAlignChoice struct {
 }
 
 var userAlignChoices = []userAlignChoice{
-	{value: userAlignRight, label: "Right", description: "(default) narrower user bubbles on wide terminals"},
-	{value: userAlignLeft, label: "Left", description: "classic full-width user card"},
+	{value: userAlignLine, label: "Line", description: "(default) flat ❯ prompt line"},
+	{value: userAlignRight, label: "Chat bubble", description: "right-aligned user bubbles on wide terminals"},
 }
 
 func normalizeUserAlign(value string) userAlign {
-	for _, choice := range userAlignChoices {
-		if choice.value == userAlign(value) {
-			return choice.value
-		}
+	switch userAlign(strings.ToLower(strings.TrimSpace(value))) {
+	case userAlignRight, "bubble", "chat bubble":
+		return userAlignRight
+	default:
+		return userAlignLine
 	}
-	return userAlignRight
 }
 
 type animationsChoice struct {
@@ -290,7 +269,7 @@ func normalizePromptStyle(style string) promptStyle {
 			return choice.style
 		}
 	}
-	return promptDefault
+	return promptBoxed
 }
 
 // customizeSection identifies which setting a /customize choice belongs to.
@@ -302,6 +281,7 @@ const (
 	sectionTheme
 	sectionToolDisplay
 	sectionAnimations
+	sectionLoader
 	sectionUserMessages
 	// sectionComposerPlace is the startup group's second question. It has no
 	// top-level entry; the picker reaches it from a chosen startup style.
@@ -320,9 +300,10 @@ var customizeGroups = []customizeGroup{
 	{section: sectionStartup, label: "Startup Style", description: "empty-session welcome"},
 	{section: sectionComposer, label: "Composer (Prompt Box)", description: "where you type"},
 	{section: sectionTheme, label: "Theme", description: "colors for the entire interface"},
-	{section: sectionToolDisplay, label: "Tool Display", description: "grouped or separate tool calls"},
+	{section: sectionToolDisplay, label: "Tool Display", description: "compact, balanced or detailed tool calls"},
 	{section: sectionAnimations, label: "Animations", description: "pending tool spinner"},
-	{section: sectionUserMessages, label: "User Messages", description: "chat bubble on the right or full-width card"},
+	{section: sectionLoader, label: "Working Loader", description: "spinner, shimmer or wave while busy"},
+	{section: sectionUserMessages, label: "User Messages", description: "flat line or chat bubble"},
 }
 
 // customizeRow is one selectable choice within a group.
@@ -333,14 +314,27 @@ type customizeRow struct {
 	welcome     welcomeStyle
 	prompt      promptStyle
 	themeName   string
-	toolDisplay toolDisplay
+	toolDisplay toolDensity
 	animations  bool
+	loader      loaderStyle
 	userAlign   userAlign
 	place       composerPlace
 }
 
 // customizeChoices returns the selectable choices belonging to a group.
 func customizeChoices(section customizeSection) []customizeRow {
+	if section == sectionLoader {
+		rows := make([]customizeRow, 0, len(loaderChoices))
+		for _, choice := range loaderChoices {
+			rows = append(rows, customizeRow{
+				section:     sectionLoader,
+				label:       choice.label,
+				description: choice.description,
+				loader:      choice.style,
+			})
+		}
+		return rows
+	}
 	if section == sectionUserMessages {
 		rows := make([]customizeRow, 0, len(userAlignChoices))
 		for _, choice := range userAlignChoices {
@@ -366,13 +360,13 @@ func customizeChoices(section customizeSection) []customizeRow {
 		return rows
 	}
 	if section == sectionToolDisplay {
-		rows := make([]customizeRow, 0, len(toolDisplayChoices))
-		for _, choice := range toolDisplayChoices {
+		rows := make([]customizeRow, 0, len(toolDensityChoices))
+		for _, choice := range toolDensityChoices {
 			rows = append(rows, customizeRow{
 				section:     sectionToolDisplay,
 				label:       choice.label,
 				description: choice.description,
-				toolDisplay: choice.style,
+				toolDisplay: choice.density,
 			})
 		}
 		return rows
@@ -696,6 +690,7 @@ type model struct {
 	welcomeFrame       int
 	composerPlace      composerPlace
 	promptStyle        promptStyle
+	composerFocused    bool
 
 	modelID string
 	cwd     string
@@ -734,10 +729,12 @@ type model struct {
 	savePromptStyle    func(promptStyle) error
 	saveTheme          func(string) error
 	themeName          string
-	saveToolDisplay    func(toolDisplay) error
-	toolDisplay        toolDisplay
+	saveToolDisplay    func(toolDensity) error
+	toolDisplay        toolDensity
 	saveAnimations     func(bool) error
 	animations         bool
+	saveLoader         func(loaderStyle) error
+	loader             loaderStyle
 	saveUserAlign      func(userAlign) error
 	userAlign          userAlign
 	saveDefaultEffort  func(llm.Effort) error
@@ -800,6 +797,11 @@ type model struct {
 	lastClickAt  time.Time
 	lastClickRow int
 	clickCount   int
+	// Footer activity and rotating tip state.
+	tipIdx      int
+	tipAt       time.Time
+	lastElapsed time.Duration
+	lastDoneAt  time.Time
 	// keepSelection preserves the highlight after a multi-click copy until
 	// the next click, scroll, resize, or esc.
 	keepSelection bool
@@ -833,35 +835,40 @@ func newModel(ctx context.Context, r *runner, q *msgQueue, th *theme, md *mdRend
 		createSession = newSession[0]
 	}
 	m := &model{
-		ctx:            ctx,
-		runner:         r,
-		queue:          q,
-		th:             th,
-		md:             md,
-		transcript:     newTranscript(th, md),
-		input:          ta,
-		keyInput:       key,
-		exportName:     exportName,
-		picker:         newCommandPicker(),
-		clipboardWrite: clipboard.WriteAll,
-		clipboardRead:  readNativeClipboard,
-		historyIndex:   -1,
-		welcomeStyle:   welcomeDefault,
-		composerPlace:  composerPlaceCenter,
-		promptStyle:    promptDefault,
-		toolDisplay:    toolDisplayGrouped,
-		animations:     true,
-		userAlign:      userAlignRight,
-		modelID:        modelID,
-		cwd:            cwd,
-		newSession:     createSession,
-		mouseCapture:   true,
-		hoverIdx:       -1,
+		ctx:             ctx,
+		runner:          r,
+		queue:           q,
+		th:              th,
+		md:              md,
+		transcript:      newTranscript(th, md),
+		input:           ta,
+		keyInput:        key,
+		exportName:      exportName,
+		picker:          newCommandPicker(),
+		clipboardWrite:  clipboard.WriteAll,
+		clipboardRead:   readNativeClipboard,
+		historyIndex:    -1,
+		welcomeStyle:    welcomeDefault,
+		composerPlace:   composerPlaceBottom,
+		promptStyle:     promptBoxed,
+		composerFocused: true,
+		toolDisplay:     toolDensityBalanced,
+		animations:      true,
+		loader:          loaderSpinner,
+		userAlign:       userAlignLine,
+		modelID:         modelID,
+		cwd:             cwd,
+		newSession:      createSession,
+		mouseCapture:    true,
+		hoverIdx:        -1,
 		// The usage rail is optional chrome; start with it hidden and let
 		// /usage bring it back when the session numbers matter.
 		hideUsage: true,
 	}
 	m.initKit()
+	// Fit the textarea to the initial prompt style so the bubble's default
+	// "┃ " prompt never leaks before the first resize.
+	m.syncComposerStyle()
 	return m
 }
 
@@ -1113,6 +1120,8 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.runner.waitForEvent()
 		}
 		wasAborted := m.abortRequested
+		m.lastElapsed = time.Since(m.startedAt)
+		m.lastDoneAt = time.Now()
 		m.working = false
 		m.abortRequested = false
 		m.activePrompt = nil
@@ -1140,6 +1149,14 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			refresh = true
 		}
 		if m.tickAgents() {
+			refresh = true
+		}
+		// Rotate the footer tip every 10 seconds.
+		if m.tipAt.IsZero() {
+			m.tipAt = time.Now()
+		} else if time.Since(m.tipAt) >= 10*time.Second {
+			m.tipIdx = (m.tipIdx + 1) % len(footerTips)
+			m.tipAt = time.Now()
 			refresh = true
 		}
 		if m.showWelcome() && m.welcomeStyle.animated() {
@@ -1222,10 +1239,12 @@ const chromeHeight = 3
 
 // composerHeight includes the editable rows and the active prompt chrome.
 func (m *model) composerHeight() int {
-	if m.promptStyle == promptRuled {
+	switch m.promptStyle {
+	case promptRuled, promptBoxed:
 		return m.input.Height() + composerChromeRows
+	default:
+		return m.input.Height() + 4
 	}
-	return m.input.Height() + 4
 }
 
 // fixedHeight is the part of the layout the transcript can never use. The
@@ -2368,6 +2387,7 @@ func (m *model) startRun(display string, um types.Message) (tea.Model, tea.Cmd) 
 	m.abortRequested = false
 	m.activePrompt = &um
 	m.startedAt = time.Now()
+	m.lastDoneAt = time.Time{}
 	m.statusMsg = ""
 	m.lastErr = nil
 	return m, m.runner.start(runCtx, um)
@@ -2705,6 +2725,9 @@ func (m *model) applyCustomizeSelection() (tea.Model, tea.Cmd) {
 	if row.section == sectionAnimations {
 		return m.applyAnimations(row)
 	}
+	if row.section == sectionLoader {
+		return m.applyLoader(row)
+	}
 	if row.section == sectionUserMessages {
 		return m.applyUserAlign(row)
 	}
@@ -2771,6 +2794,22 @@ func (m *model) applyAnimations(row customizeRow) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// applyLoader persists the busy-animation choice; the footer reads the style
+// on its next sync, so the change is visible immediately.
+func (m *model) applyLoader(row customizeRow) (tea.Model, tea.Cmd) {
+	if m.saveLoader != nil {
+		if err := m.saveLoader(row.loader); err != nil {
+			m.statusMsg = "Could not save customization: " + err.Error()
+			return m, nil
+		}
+	}
+	m.loader = row.loader
+	m.customize.close()
+	m.statusMsg = "Working loader set to " + row.label + "."
+	m.updateLayout()
+	return m, nil
+}
+
 // applyToolDisplay persists the transcript tool layout and applies it to the
 // live transcript so the next render reflows without a restart.
 func (m *model) applyToolDisplay(row customizeRow) (tea.Model, tea.Cmd) {
@@ -2781,7 +2820,7 @@ func (m *model) applyToolDisplay(row customizeRow) (tea.Model, tea.Cmd) {
 		}
 	}
 	m.toolDisplay = row.toolDisplay
-	m.transcript.setGroupTools(row.toolDisplay == toolDisplayGrouped)
+	m.transcript.setDensity(row.toolDisplay)
 	m.customize.close()
 	m.statusMsg = "Tool display set to " + row.label + "."
 	m.updateLayout()
@@ -2890,7 +2929,7 @@ func (m *model) syncComposerStyle() {
 	styles := m.input.Styles()
 	bg := m.th.tokens.Background.Raised.Base.Color()
 	base := lipgloss.NewStyle().Foreground(m.th.tokens.Text.Base.Color())
-	if m.promptStyle != promptRuled {
+	if m.promptStyle == promptDefault {
 		base = base.Background(bg)
 	}
 	styles.Focused.Base, styles.Blurred.Base = base, base
@@ -2910,7 +2949,7 @@ func (m *model) composerGrowthLimit() int {
 		return composerMaxRows
 	}
 	chrome := composerChromeRows
-	if m.promptStyle != promptRuled {
+	if m.promptStyle == promptDefault {
 		chrome = 4
 	}
 	budget := m.height - chromeHeight - chrome - composerReserve
@@ -4214,6 +4253,9 @@ func (m *model) rowIsCurrent(row customizeRow) bool {
 	}
 	if row.section == sectionAnimations {
 		return row.animations == m.animations
+	}
+	if row.section == sectionLoader {
+		return normalizeLoaderStyle(string(m.loader)) == row.loader
 	}
 	if row.section == sectionUserMessages {
 		return normalizeUserAlign(string(m.userAlign)) == row.userAlign

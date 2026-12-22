@@ -21,7 +21,7 @@ func renderToolView(t *testing.T, name string, args map[string]any, output strin
 func TestToolViewsShareSuccessDot(t *testing.T) {
 	for _, name := range []string{"read", "write", "edit", "bash", "websearch", "subagent", "plugin"} {
 		got := renderToolView(t, name, nil, "ok")
-		if !strings.HasPrefix(got, "   ● ") {
+		if !strings.HasPrefix(got, "● ") {
 			t.Errorf("%s success row = %q, want the dot marker", name, strings.SplitN(got, "\n", 2)[0])
 		}
 	}
@@ -35,11 +35,11 @@ func TestToolRowsUseCapitalisedVerbs(t *testing.T) {
 	}{
 		{"read", map[string]any{"path": "a.go"}, "● Read a.go"},
 		{"write", map[string]any{"path": "a.go", "content": "x"}, "● Write a.go"},
-		{"bash", map[string]any{"command": "go test ./..."}, "● Ran go test ./..."},
+		{"bash", map[string]any{"command": "go test ./..."}, "● Ran a command · $ go test ./..."},
 		{"websearch", map[string]any{"query": "q"}, "● Search q"},
 	}
 	for _, c := range cases {
-		if got := renderToolView(t, c.name, c.args, "ok"); !strings.HasPrefix(got, "   "+c.want) {
+		if got := renderToolView(t, c.name, c.args, "ok"); !strings.HasPrefix(got, c.want) {
 			t.Errorf("%s row = %q, want prefix %q", c.name, strings.SplitN(got, "\n", 2)[0], c.want)
 		}
 	}
@@ -49,11 +49,11 @@ func TestPendingAndFailedKeepStatusGlyphs(t *testing.T) {
 	tr := newTranscript(newTheme(), newMDRenderer())
 	tr.setAnimations(false)
 	tr.startTool("c1", "read", map[string]any{"path": "a.go"})
-	if got := ansi.Strip(tr.renderTool(tr.blocks[0], 80)); !strings.HasPrefix(got, "   "+toolAnimFrames[0]+" Read a.go") {
+	if got := ansi.Strip(tr.renderTool(tr.blocks[0], 80)); !strings.HasPrefix(got, toolAnimFrames[0]+" Read a.go") {
 		t.Fatalf("pending read = %q", got)
 	}
 	tr.endTool("c1", types.TextResult("nope", nil), true)
-	if got := ansi.Strip(tr.renderTool(tr.blocks[0], 80)); !strings.HasPrefix(got, "   ● Read a.go") {
+	if got := ansi.Strip(tr.renderTool(tr.blocks[0], 80)); !strings.HasPrefix(got, "✗ Read a.go") {
 		t.Fatalf("failed read = %q", got)
 	}
 }
@@ -62,40 +62,40 @@ func TestBashVerbAppearsInEveryState(t *testing.T) {
 	tr := newTranscript(newTheme(), newMDRenderer())
 	tr.setAnimations(false)
 	tr.startTool("c1", "bash", map[string]any{"command": "go test ./..."})
-	if got := ansi.Strip(tr.renderTool(tr.blocks[0], 80)); !strings.HasPrefix(got, "   "+toolAnimFrames[0]+" Ran go test ./...") {
+	if got := ansi.Strip(tr.renderTool(tr.blocks[0], 80)); !strings.HasPrefix(got, toolAnimFrames[0]+" Ran a command · $ go test ./...") {
 		t.Fatalf("pending bash = %q", got)
 	}
 	tr.endTool("c1", types.TextResult("ok", nil), false)
-	if got := ansi.Strip(tr.renderTool(tr.blocks[0], 80)); !strings.HasPrefix(got, "   ● Ran go test ./...") {
+	if got := ansi.Strip(tr.renderTool(tr.blocks[0], 80)); !strings.HasPrefix(got, "● Ran a command · $ go test ./...") {
 		t.Fatalf("completed bash = %q", got)
 	}
 	tr.blocks[0].toolErr = true
 	tr.blocks[0].cacheValid = false
-	if got := ansi.Strip(tr.renderTool(tr.blocks[0], 80)); !strings.HasPrefix(got, "   ● Ran go test ./...") {
+	if got := ansi.Strip(tr.renderTool(tr.blocks[0], 80)); !strings.HasPrefix(got, "✗ Ran a command · $ go test ./...") {
 		t.Fatalf("failed bash = %q", got)
 	}
 }
 
-func TestReadMetadataIncludesRangeArgs(t *testing.T) {
+func TestReadChipIncludesLineCount(t *testing.T) {
 	got := renderToolView(t, "read", map[string]any{
 		"path": "a.go", "offset": float64(12), "limit": float64(30),
 	}, "one\ntwo")
-	if !strings.Contains(got, "offset=12 · limit=30 · 2 lines") {
-		t.Fatalf("read metadata missing range: %q", got)
+	if !strings.HasPrefix(got, "● Read a.go · 2 lines") {
+		t.Fatalf("read row missing line chip: %q", got)
 	}
 }
 
-func TestReadPreviewCapsAtFourLines(t *testing.T) {
+func TestReadPreviewCapsAtThreeLines(t *testing.T) {
 	output := "1\n2\n3\n4\n5\n6\n7\n8"
 	got := renderToolView(t, "read", map[string]any{"path": "a.go"}, output)
-	if !strings.Contains(got, "more lines, ctrl+o to expand") {
+	if !strings.Contains(got, "5 more lines, ctrl+o to expand") {
 		t.Fatalf("read preview has no hint: %q", got)
 	}
-	if strings.Contains(got, "\n     5\n") {
-		t.Fatalf("read preview leaked line 5: %q", got)
+	if strings.Contains(got, "\n  4\n") {
+		t.Fatalf("read preview leaked line 4: %q", got)
 	}
-	if !strings.Contains(got, "     4") {
-		t.Fatalf("read preview missing line 4: %q", got)
+	if !strings.Contains(got, "\n  3") {
+		t.Fatalf("read preview missing line 3: %q", got)
 	}
 }
 
@@ -103,14 +103,13 @@ func TestBashDropsEchoAndTailsOutput(t *testing.T) {
 	output := "go test ./...\nold line\nnear end\nlast line"
 	got := renderToolView(t, "bash", map[string]any{"command": "go test ./..."}, output)
 	lines := strings.Split(got, "\n")
-	if len(lines) != 5 || !strings.Contains(lines[1], "└ 4 lines · 41 B") {
-		t.Fatalf("bash body kept the echoed command: %q", got)
-	}
-	for i, want := range []string{"     old line", "     near end", "     last line"} {
-		// lipgloss pads styled lines to the widest line in the block.
-		if got := strings.TrimRight(lines[2+i], " "); got != want {
+	for i, want := range []string{"  old line", "  near end", "  last line"} {
+		if got := strings.TrimRight(lines[1+i], " "); got != want {
 			t.Fatalf("bash body line %d = %q, want %q", i, got, want)
 		}
+	}
+	if strings.Contains(got, "go test ./...\n  old") {
+		t.Fatalf("bash body kept the echoed command: %q", got)
 	}
 }
 
@@ -122,7 +121,7 @@ func TestBashTailsLongOutputWithEarlierHint(t *testing.T) {
 	if !strings.Contains(got, "earlier lines, ctrl+o to expand") {
 		t.Fatalf("bash tail hint missing: %q", got)
 	}
-	if strings.Contains(got, "     a\n") {
+	if strings.Contains(got, "  a\n") {
 		t.Fatalf("bash preview kept the head: %q", got)
 	}
 }
@@ -139,8 +138,8 @@ func TestEditMetadataCountsEditsAndDiff(t *testing.T) {
 	tr.blocks[0].toolTimed = false
 	tr.endTool("c1", types.TextResult("ok", nil), false)
 	got := ansi.Strip(tr.renderTool(tr.blocks[0], 80))
-	if !strings.Contains(got, "2 edits · +2 -2") {
-		t.Fatalf("edit metadata missing counts: %q", got)
+	if !strings.Contains(got, "● Edit a.go · +2 -2") {
+		t.Fatalf("edit chip missing counts: %q", got)
 	}
 }
 
@@ -150,8 +149,8 @@ func TestWriteMetadataCountsAddedLines(t *testing.T) {
 	tr.blocks[0].toolTimed = false
 	tr.endTool("c1", types.TextResult("ok", nil), false)
 	got := ansi.Strip(tr.renderTool(tr.blocks[0], 80))
-	if !strings.Contains(got, "└ +3") {
-		t.Fatalf("write metadata missing additions: %q", got)
+	if !strings.Contains(got, "● Write a.go · 2 lines") {
+		t.Fatalf("write chip missing line count: %q", got)
 	}
 }
 
@@ -164,10 +163,10 @@ func TestWebSearchRendersClickableHits(t *testing.T) {
 	tr.endTool("c1", types.TextResult(output, nil), false)
 	rendered := tr.renderTool(tr.blocks[0], 80)
 	plain := ansi.Strip(rendered)
-	if !strings.Contains(plain, "   ● Search go release") {
+	if !strings.Contains(plain, "● Search go release · 2 results") {
 		t.Fatalf("websearch header = %q", plain)
 	}
-	if !strings.Contains(plain, "└ 2 results") {
+	if !strings.Contains(plain, "  2 results") && !strings.Contains(plain, "· 2 results") {
 		t.Fatalf("websearch result count missing: %q", plain)
 	}
 	for _, want := range []string{"› Go release", "https://go.dev/doc", "› Other", "https://example.com/x"} {
@@ -175,7 +174,7 @@ func TestWebSearchRendersClickableHits(t *testing.T) {
 			t.Fatalf("websearch body missing %q: %q", want, plain)
 		}
 	}
-	if !strings.HasPrefix(ansi.Strip(rendered), "   ● Search") {
+	if !strings.HasPrefix(ansi.Strip(rendered), "● Search") {
 		t.Fatalf("websearch marker missing: %q", plain)
 	}
 	if !strings.Contains(rendered, osc8Open+"https://go.dev/doc"+osc8ST) {
@@ -211,8 +210,8 @@ func TestSubagentUnwrapsTaskResult(t *testing.T) {
 	if !strings.Contains(got, "Finished the work.") {
 		t.Fatalf("subagent result missing: %q", got)
 	}
-	if !strings.Contains(got, "agent=build") {
-		t.Fatalf("subagent agent metadata missing: %q", got)
+	if !strings.Contains(got, "● Agent do the thing") {
+		t.Fatalf("subagent header missing: %q", got)
 	}
 }
 
@@ -220,19 +219,19 @@ func TestPendingToolSpinsThenFreezesWithMotionOff(t *testing.T) {
 	tr := newTranscript(newTheme(), newMDRenderer())
 	tr.startTool("c1", "bash", map[string]any{"command": "sleep 1"})
 	first := ansi.Strip(tr.renderTool(tr.blocks[0], 80))
-	if !strings.HasPrefix(first, "   "+toolAnimFrames[0]+" Ran sleep 1") {
+	if !strings.HasPrefix(first, toolAnimFrames[0]+" Ran a command · $ sleep 1") {
 		t.Fatalf("first bash frame = %q", first)
 	}
 	if !tr.advanceAnimations(toolAnimInterval) {
 		t.Fatal("spinner did not advance")
 	}
 	second := ansi.Strip(tr.renderTool(tr.blocks[0], 80))
-	if !strings.HasPrefix(second, "   "+toolAnimFrames[1]+" Ran sleep 1") {
+	if !strings.HasPrefix(second, toolAnimFrames[1]+" Ran a command · $ sleep 1") {
 		t.Fatalf("second bash frame = %q", second)
 	}
 	tr.setAnimations(false)
 	static := ansi.Strip(tr.renderTool(tr.blocks[0], 80))
-	if !strings.HasPrefix(static, "   "+toolAnimFrames[0]+" Ran sleep 1") {
+	if !strings.HasPrefix(static, toolAnimFrames[0]+" Ran a command · $ sleep 1") {
 		t.Fatalf("static fallback = %q", static)
 	}
 	if tr.advanceAnimations(toolAnimInterval) {
@@ -276,28 +275,20 @@ func TestThinkingUsesTextHighlightAndClickHints(t *testing.T) {
 
 	rendered := tr.renderThinking(tr.blocks[0], 80)
 	plain := ansi.Strip(rendered)
-	if !strings.Contains(plain, "   Thought") {
-		t.Fatalf("thinking pill missing: %q", plain)
-	}
-	for _, symbol := range []string{"✻", "+ ", "− "} {
-		if strings.Contains(plain, symbol) {
-			t.Fatalf("thinking kept extra symbol %q: %q", symbol, plain)
-		}
+	if !strings.Contains(plain, "● Thought") {
+		t.Fatalf("thinking header missing: %q", plain)
 	}
 	if strings.Contains(rendered, "\x1b[3;") {
 		t.Fatalf("thinking header should not be italic: %q", rendered)
 	}
-	if !strings.Contains(plain, "   ┊ reasoning line 0") {
-		t.Fatalf("first reasoning line missing: %q", plain)
+	if !strings.Contains(plain, "  reasoning line 0") || !strings.Contains(plain, "  reasoning line 1") {
+		t.Fatalf("folded thinking rows missing: %q", plain)
 	}
 	if strings.Contains(plain, "reasoning line 9") {
 		t.Fatalf("collapsed thinking showed the tail: %q", plain)
 	}
-	if !strings.Contains(plain, "⋯ 9 more lines, click to expand") {
+	if !strings.Contains(plain, "(8 more lines, ctrl+o to expand)") {
 		t.Fatalf("collapsed hint missing: %q", plain)
-	}
-	if strings.Contains(plain, "   │ ") {
-		t.Fatalf("thinking borrowed the tool rail: %q", plain)
 	}
 	if strings.Contains(rendered, "48;") {
 		t.Fatalf("thinking header has a background fill: %q", rendered)
@@ -342,7 +333,7 @@ func TestThinkingHeaderClickTogglesOnlyThatBlock(t *testing.T) {
 
 func TestPluginToolFallsBackToGenericRenderer(t *testing.T) {
 	got := renderToolView(t, "myplugin", map[string]any{"key": "value"}, "ok")
-	if !strings.HasPrefix(got, "   ● myplugin ") || !strings.Contains(got, `"key":"value"`) {
+	if !strings.HasPrefix(got, "● myplugin ") || !strings.Contains(got, `"key":"value"`) {
 		t.Fatalf("plugin tool did not use generic rendering: %q", got)
 	}
 }

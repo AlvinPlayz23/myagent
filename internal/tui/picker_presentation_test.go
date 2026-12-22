@@ -24,7 +24,7 @@ func TestModelPickerPresentation(t *testing.T) {
 		t.Fatalf("items = %d", len(state.Items))
 	}
 	current := state.Items[0]
-	if current.Title != "sonnet · local/sonnet" || current.Desc != "local/sonnet" || current.Group != "local" || current.Footer != "✓ current · 200k" {
+	if current.Title != "sonnet · local/sonnet" || current.Desc != "local/sonnet" || current.Group != "local" || current.Footer != "← current · 200k" {
 		t.Fatalf("current row = %+v", current)
 	}
 	if other := state.Items[1]; other.Title != "Gemini Pro · studio/gemini-pro" || other.Desc != "studio/gemini-pro" || other.Group != "Studio" || strings.Contains(other.Footer, "current") {

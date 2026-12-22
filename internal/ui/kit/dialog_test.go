@@ -352,16 +352,16 @@ func TestDialogChromeText(t *testing.T) {
 	d.Layout(Rect{X: 0, Y: 0, W: 60, H: 14})
 	lines := strings.Split(ansi.Strip(d.Render(60, 14)), "\n")
 
-	header := strings.TrimRight(lines[1], " ")
-	if got := strings.TrimLeft(header, " "); !strings.HasPrefix(got, "Pick a model") {
+	header := strings.TrimSpace(strings.Trim(strings.TrimRight(lines[1], " "), "│"))
+	if !strings.HasPrefix(header, "Pick a model") {
 		t.Fatalf("header = %q, want the title first", header)
 	}
 	if strings.HasSuffix(header, " esc") {
 		t.Fatalf("header = %q, duplicates the footer Escape hint", header)
 	}
 
-	footer := strings.TrimRight(lines[12], " ")
-	if !strings.Contains(footer, " cancel esc ") {
+	footer := strings.TrimSpace(strings.Trim(strings.TrimRight(lines[12], " "), "│"))
+	if !strings.HasPrefix(footer, "cancel esc ") {
 		t.Fatalf("footer = %q, want a padded cancel esc left", footer)
 	}
 	if !strings.HasSuffix(footer, " confirm enter") {
@@ -385,7 +385,8 @@ func TestDialogHeaderEscapeMatchesVisibleAffordance(t *testing.T) {
 	d.Footer.Hide()
 	d.Layout(bounds)
 	header := strings.Split(ansi.Strip(d.Render(60, 14)), "\n")[1]
-	if !strings.HasSuffix(strings.TrimRight(header, " "), "esc") || !d.Mouse(click, bounds) {
+	trimmed := strings.TrimSpace(strings.Trim(strings.TrimRight(header, " "), "│"))
+	if !strings.HasSuffix(trimmed, "esc") || !d.Mouse(click, bounds) {
 		t.Fatal("dialog without a visible footer must have a clickable header Escape hint")
 	}
 }
@@ -514,8 +515,8 @@ func TestDialogSelectMarker(t *testing.T) {
 		mut  bool
 		want string
 	}{
-		{"marker", false, "● Claude Opus"},
-		{"no-motion", true, "▪ Claude Opus"},
+		{"marker", false, "❯ Claude Opus"},
+		{"no-motion", true, "❯ Claude Opus"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sel := NewDialogSelect(DialogSelectOpts{Items: sampleItems(), Placeholder: "search", NoMotion: tc.mut})
@@ -526,7 +527,7 @@ func TestDialogSelectMarker(t *testing.T) {
 			if !strings.HasPrefix(lines[3], tc.want) {
 				t.Fatalf("selected row = %q, want prefix %q", lines[3], tc.want)
 			}
-			if strings.HasPrefix(lines[4], "●") || strings.HasPrefix(lines[4], "▪") {
+			if strings.HasPrefix(lines[4], "❯") {
 				t.Fatalf("unselected row carries a marker: %q", lines[4])
 			}
 			if !strings.HasPrefix(lines[2], "Anthropic") {
@@ -666,7 +667,7 @@ func TestListWindowKeepsSelectionVisible(t *testing.T) {
 		l.Move(1)
 	}
 	lines := strings.Split(ansi.Strip(l.Render(20, 4)), "\n")
-	if !strings.HasPrefix(lines[2], "● row 6") {
+	if !strings.HasPrefix(lines[2], "❯ row 6") {
 		t.Fatalf("window = %q; selection must stay visible", lines)
 	}
 	if got := strings.TrimRight(lines[3], " "); got != "…" {
@@ -741,7 +742,7 @@ func TestGoldenDialogFrames(t *testing.T) {
 			raw := root.Render(size.w, size.h)
 			assertFrameSize(t, raw, size.w, size.h)
 			plain := trimRightLines(ansi.Strip(raw))
-			for _, want := range []string{"Select a model", "search models", "Anthropic", "● Claude Opus", "cancel esc", "confirm enter"} {
+			for _, want := range []string{"Select a model", "search models", "Anthropic", "❯ Claude Opus", "cancel esc", "confirm enter"} {
 				if !strings.Contains(plain, want) {
 					t.Fatalf("frame is missing %q\n%s", want, plain)
 				}
@@ -881,7 +882,7 @@ func TestCommandSectionDividersStayCompactAndSkipSelection(t *testing.T) {
 func TestDialogHeaderKeepsEscapeSeparateFromLongTitle(t *testing.T) {
 	d := NewDialogLayout(DialogLayoutOpts{Title: "Choose from your configured providers"})
 	d.Layout(Rect{W: 24, H: 8})
-	line := strings.TrimSpace(strings.Split(ansi.Strip(d.Render(24, 8)), "\n")[1])
+	line := strings.TrimSpace(strings.Trim(strings.TrimSpace(strings.Split(ansi.Strip(d.Render(24, 8)), "\n")[1]), "│"))
 	if !strings.HasSuffix(line, "… esc") {
 		t.Fatalf("header = %q, want truncated title followed by a separate Esc hint", line)
 	}

@@ -64,7 +64,7 @@ func TestBubblePaintExcludesRail(t *testing.T) {
 	painted := m.paintBubbleSelection(content, 40, *m.selection)
 	lines := strings.Split(painted, "\n")
 	plain := ansi.Strip(lines[0])
-	if !strings.HasPrefix(plain, "┃ hello") {
+	if !strings.HasPrefix(plain, "❯ hello") {
 		t.Fatalf("paint changed text: %q", plain)
 	}
 	for _, ln := range lines {

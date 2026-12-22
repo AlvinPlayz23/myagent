@@ -403,22 +403,22 @@ func TestShellMouseRouting(t *testing.T) {
 	}
 	got := host.clicks[0]
 	// First visible item starts at start; y=2 is inside the first visible block.
-	if got.col != 1 || got.row != start+2 {
-		t.Fatalf("in-block click = %+v, want row %d col 1", got, start+2)
+	if got.col != 2 || got.row != start+2 {
+		t.Fatalf("in-block click = %+v, want row %d col 2", got, start+2)
 	}
 
 	// Motion and release inside the block continue the same selection path.
 	if !s.Mouse(tea.MouseMotionMsg{X: 5, Y: 3, Button: tea.MouseLeft}) {
 		t.Fatal("drag motion not consumed")
 	}
-	if len(host.motions) != 1 || host.motions[0] != (fakePoint{row: start + 3, col: 3}) {
-		t.Fatalf("motion = %+v, want row %d col 3", host.motions, start+3)
+	if len(host.motions) != 1 || host.motions[0] != (fakePoint{row: start + 3, col: 4}) {
+		t.Fatalf("motion = %+v, want row %d col 4", host.motions, start+3)
 	}
 	if !s.Mouse(tea.MouseReleaseMsg{X: 5, Y: 3, Button: tea.MouseLeft}) {
 		t.Fatal("release not consumed")
 	}
-	if len(host.releases) != 1 || host.releases[0] != (fakePoint{row: start + 3, col: 3}) {
-		t.Fatalf("release = %+v, want row %d col 3", host.releases, start+3)
+	if len(host.releases) != 1 || host.releases[0] != (fakePoint{row: start + 3, col: 4}) {
+		t.Fatalf("release = %+v, want row %d col 4", host.releases, start+3)
 	}
 
 	// A click on the separator row outside block widgets falls through to the
@@ -427,8 +427,8 @@ func TestShellMouseRouting(t *testing.T) {
 	if !s.Mouse(tea.MouseClickMsg{X: 4, Y: 2, Button: tea.MouseLeft}) {
 		t.Fatal("gap click not consumed")
 	}
-	if len(host.clicks) != 1 || host.clicks[0].col != 2 {
-		t.Fatalf("gap click = %+v, want col 2", host.clicks)
+	if len(host.clicks) != 1 || host.clicks[0].col != 3 {
+		t.Fatalf("gap click = %+v, want col 3", host.clicks)
 	}
 
 	// Clicking the composer focuses it and does not start a transcript drag.
@@ -530,8 +530,8 @@ func TestShellResizeUpdatesTranscriptWidth(t *testing.T) {
 	}
 	s := newTestShell(host)
 	s.Render(80, 24)
-	if got := host.blocks[0].lastWidth; got != 75 {
-		t.Fatalf("block width at 80 = %d, want 75 (scrollbar reserved)", got)
+	if got := host.blocks[0].lastWidth; got != 77 {
+		t.Fatalf("block width at 80 = %d, want 77 (scrollbar reserved)", got)
 	}
 
 	rev := host.transcript
@@ -540,12 +540,12 @@ func TestShellResizeUpdatesTranscriptWidth(t *testing.T) {
 		t.Fatal("resize with a width change should invalidate the transcript")
 	}
 	last := host.sizes[len(host.sizes)-1]
-	if last != [2]int{55, 12} {
-		t.Fatalf("published size = %v, want [55 12]", last)
+	if last != [2]int{57, 12} {
+		t.Fatalf("published size = %v, want [57 12]", last)
 	}
 	s.Render(60, 15)
-	if got := host.blocks[0].lastWidth; got != 55 {
-		t.Fatalf("block width at 60 = %d, want 55", got)
+	if got := host.blocks[0].lastWidth; got != 57 {
+		t.Fatalf("block width at 60 = %d, want 57", got)
 	}
 
 	// Welcome mode uses the full width: no scrollbar column is reserved.
@@ -554,8 +554,8 @@ func TestShellResizeUpdatesTranscriptWidth(t *testing.T) {
 	host.transcript++
 	s.Sync()
 	s.Render(60, 15)
-	if got := host.sizes[len(host.sizes)-1]; got != [2]int{56, 8} {
-		t.Fatalf("welcome published size = %v, want [56 8]", got)
+	if got := host.sizes[len(host.sizes)-1]; got != [2]int{58, 13} {
+		t.Fatalf("welcome published size = %v, want [58 13]", got)
 	}
 }
 
@@ -636,13 +636,13 @@ func TestComposerWidthIsAppliedBeforeHeightMeasurement(t *testing.T) {
 	s.Resize(80, 24)
 	s.Sync()
 	s.Render(80, 24)
-	if host.promptWidth != 76 || s.composerH != 2 {
+	if host.promptWidth != 78 || s.composerH != 2 {
 		t.Fatalf("wide prompt: width %d height %d", host.promptWidth, s.composerH)
 	}
 	s.Resize(60, 24)
 	s.Sync()
 	s.Render(60, 24)
-	if host.promptWidth != 56 || s.composerH != 4 {
+	if host.promptWidth != 58 || s.composerH != 4 {
 		t.Fatalf("wrapped prompt: width %d height %d", host.promptWidth, s.composerH)
 	}
 	if got := s.composerR.Y - (s.scroll.Bounds().Y + s.scroll.Bounds().H); got != 1 {

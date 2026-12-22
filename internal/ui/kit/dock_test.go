@@ -23,14 +23,14 @@ func TestDockRowsRenderAndHeight(t *testing.T) {
 		{Label: "next", Text: "run the tests after this", Hint: "ctrl+enter queue"},
 		{Label: "[image]", Text: "2 attached (1.5 MiB)"},
 	})
-	if !d.Any() || d.Height() != 2 {
-		t.Fatalf("dock = any %v height %d, want true/2", d.Any(), d.Height())
+	if !d.Any() || d.Height() != 4 {
+		t.Fatalf("dock = any %v height %d, want true/4", d.Any(), d.Height())
 	}
-	d.Layout(Rect{X: 0, Y: 10, W: 80, H: 2})
-	raw := d.Render(80, 2)
-	assertDockFrame(t, raw, 80, 2)
+	d.Layout(Rect{X: 0, Y: 10, W: 80, H: 4})
+	raw := d.Render(80, 4)
+	assertDockFrame(t, raw, 80, 4)
 	plain := ansi.Strip(raw)
-	for _, want := range []string{"┃", "next", "run the tests after this", "ctrl+enter queue", "[image]", "2 attached"} {
+	for _, want := range []string{"─", "❯", "next", "run the tests after this", "ctrl+enter queue", "[image]", "2 attached"} {
 		if !strings.Contains(plain, want) {
 			t.Fatalf("dock frame missing %q:\n%s", want, plain)
 		}

@@ -8,12 +8,8 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// List marker glyphs. The 1-cell gutter shows the current row marker; NoMotion
-// uses the geometric fallback (§3.0.E no-animation fallbacks).
-const (
-	listMarker         = "●"
-	listMarkerFallback = "▪"
-)
+// List marker glyph: kimi-code's lighter-than sign pointer in the 1-cell gutter.
+const listMarker = "❯"
 
 // ListRow is one display line in a List. Header rows group selectable rows and
 // are never focusable. Titles carry the row identity; Desc/Footer are muted
@@ -44,6 +40,12 @@ type ListOpts struct {
 	Compact         bool
 	SectionDividers bool
 	Palette         bool
+	// Pointer overrides the selected-row gutter marker (default ❯). The
+	// composer-attached completion menu uses kimi-code's → pointer.
+	Pointer string
+	// Completion paints kimi-code's completion selection: no row fill, the
+	// selected marker and title are bold primary and the description stays dim.
+	Completion bool
 }
 
 // List is the shared scrollable-rows widget used by DialogSelect. It owns
@@ -62,6 +64,8 @@ type List struct {
 	Palette         bool
 	Compact         bool
 	SectionDividers bool
+	Pointer         string
+	Completion      bool
 	Selected        int
 	OnChoose        func(ListRow) bool
 	Offset          int
@@ -77,6 +81,8 @@ func NewList(opts ListOpts) *List {
 		Palette:         opts.Palette,
 		Compact:         opts.Compact,
 		SectionDividers: opts.SectionDividers,
+		Pointer:         opts.Pointer,
+		Completion:      opts.Completion,
 		Selected:        -1,
 	}
 	l.BindRows(opts.Rows)
@@ -305,7 +311,7 @@ func (l *List) renderRow(idx, w int) string {
 	}
 
 	selected := idx == l.Selected
-	if selected {
+	if selected && !l.Completion {
 		bg := th.Background.Action.Primary.Focused()
 		if l.Palette {
 			bg = th.Background.Selection.Color()
@@ -314,16 +320,21 @@ func (l *List) renderRow(idx, w int) string {
 	}
 	textFg := th.Text.Base.Color()
 	descFg := th.Text.Muted.Color()
+	bold := false
 	if selected {
-		textFg = th.Text.Action.Primary.Focused()
-		descFg = th.Text.Action.Secondary.Focused()
-		marker := l.marker()
-		if l.Palette {
-			marker = "›"
-			descFg = textFg
+		if l.Completion {
+			// The completion row has no fill behind it, so the "on primary
+			// background" variant (dark chip text) would be invisible. Use the
+			// primary ink itself, bold, per kimi-code's completion selection.
+			textFg = th.Text.Action.Primary.Color()
+			bold = true
+		} else {
+			textFg = th.Text.Action.Primary.Focused()
+			drawText(cv, 0, 0, 1, l.marker(), textFg)
 		}
-		drawText(cv, 0, 0, 1, marker, textFg)
+		descFg = th.Text.Muted.Color()
 	}
+	_ = bold
 
 	footerW := ansi.StringWidth(row.Footer)
 	avail := w - 2
@@ -334,7 +345,16 @@ func (l *List) renderRow(idx, w int) string {
 		avail = 1
 	}
 	titleW := ansi.StringWidth(row.Title)
-	drawText(cv, 2, 0, avail, ansi.Truncate(row.Title, avail, "…"), textFg)
+	title := ansi.Truncate(row.Title, avail, "…")
+	if selected && l.Completion {
+		style := lipgloss.NewStyle().Bold(true).Foreground(textFg)
+		if avail > 0 {
+			drawStyled(cv, 0, 0, 1, l.marker(), style)
+		}
+		drawStyled(cv, 2, 0, avail, title, style)
+	} else {
+		drawText(cv, 2, 0, avail, title, textFg)
+	}
 	if !l.Compact && row.Desc != "" && titleW+2 < avail {
 		drawText(cv, 2+titleW+2, 0, avail-titleW-2, row.Desc, descFg)
 	}
@@ -358,10 +378,10 @@ func (l *List) renderOverflow(w int) string {
 	return padCanvas(cv, w, 1)
 }
 
-// marker resolves the gutter glyph, with the NoMotion/width fallback.
+// marker resolves the gutter glyph.
 func (l *List) marker() string {
-	if l.NoMotion || ansi.StringWidth(listMarker) != 1 {
-		return listMarkerFallback
+	if l.Pointer != "" {
+		return l.Pointer
 	}
 	return listMarker
 }

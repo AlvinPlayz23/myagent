@@ -56,6 +56,10 @@ type composerGeometry struct {
 // given block width. Legacy renders at the terminal width; the kit shell
 // renders at the prompt column width.
 func (m *model) composerGeomFor(blockWidth int) composerGeometry {
+	if m.promptStyle == promptBoxed {
+		// One top border row; the first content row is "│ > " before the text.
+		return composerGeometry{firstRow: 1, col0: 4}
+	}
 	if m.promptStyle == promptRuled {
 		return composerGeometry{firstRow: 1, col0: ansi.StringWidth(ruledPrompt)}
 	}
@@ -71,6 +75,9 @@ func (m *model) composerGeomFor(blockWidth int) composerGeometry {
 // mirroring KitSetComposerWidth: the default style reserves the accent
 // column and both paddings; the ruled style reserves only the prompt.
 func (m *model) composerTextWidth(blockWidth int) int {
+	if m.promptStyle == promptBoxed {
+		return max(1, blockWidth-8)
+	}
 	if m.promptStyle == promptRuled {
 		return max(1, blockWidth-ansi.StringWidth(ruledPrompt))
 	}

@@ -30,6 +30,7 @@ type mdRenderer struct {
 	width         int
 	marker        int
 	dark          bool
+	transient     bool
 	themeRevision uint64
 	r             *glamour.TermRenderer
 }
@@ -47,6 +48,14 @@ func (m *mdRenderer) reset() {
 // render renders markdown to ANSI wrapped at width. A width <= 0 falls back to
 // returning the raw markdown so we never panic on an unsized terminal.
 func (m *mdRenderer) render(md string, width int) string {
+	return m.renderMode(md, width, false)
+}
+
+// renderMode renders markdown at width. transient selects the dimmed
+// "transient" theme variant used while an assistant answer is still streaming
+// (kimi's transient markdown variant): body text uses the muted tier so the
+// streaming reply reads quietly until it settles.
+func (m *mdRenderer) renderMode(md string, width int, transient bool) string {
 	if width <= 0 {
 		return md
 	}
@@ -61,9 +70,9 @@ func (m *mdRenderer) render(md string, width int) string {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.r == nil || m.width != width || m.marker != marker || m.dark != dark || m.themeRevision != revision {
+	if m.r == nil || m.width != width || m.marker != marker || m.dark != dark || m.transient != transient || m.themeRevision != revision {
 		r, err := glamour.NewTermRenderer(
-			glamour.WithStyles(markdownStyle()),
+			glamour.WithStyles(markdownStyleMode(transient)),
 			glamour.WithWordWrap(max(1, width-marker)),
 		)
 		if err != nil {
@@ -73,6 +82,7 @@ func (m *mdRenderer) render(md string, width int) string {
 		m.width = width
 		m.marker = marker
 		m.dark = dark
+		m.transient = transient
 		m.themeRevision = revision
 	}
 	out, err := m.r.Render(md)
@@ -84,8 +94,16 @@ func (m *mdRenderer) render(md string, width int) string {
 
 // markdownStyle builds the glamour style from the active palette so markdown
 // follows the same light/dark colors as the rest of the transcript.
-func markdownStyle() glamouransi.StyleConfig {
+func markdownStyle() glamouransi.StyleConfig { return markdownStyleMode(false) }
+
+// markdownStyleMode builds the glamour style; transient dims the document text
+// to the muted tier for the still-streaming assistant answer.
+func markdownStyleMode(transient bool) glamouransi.StyleConfig {
 	p := newPalette()
+	if transient {
+		p.textPrimary = p.textDim
+		p.textBright = p.textPrimary
+	}
 	hex := func(c color.Color) *string { return strPtr(hexColor(c)) }
 	// Markdown-only syntax palette: vivid hues local to rendered replies.
 	// Deliberately NOT derived from the UI theme tokens -- the rest of the

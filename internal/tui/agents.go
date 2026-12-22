@@ -361,7 +361,7 @@ func (m *model) openAgentDetail(id string) {
 		m.agents.viewTr = newTranscript(m.th, m.md)
 		m.agents.viewTr.showThinking = false
 		m.agents.viewTr.expanded = m.transcript.expanded
-		m.agents.viewTr.groupTools = m.transcript.groupTools
+		m.agents.viewTr.density = m.transcript.density
 		m.agents.viewTr.animations = m.transcript.animations
 		m.agents.viewTr.userAlign = m.transcript.userAlign
 	} else {

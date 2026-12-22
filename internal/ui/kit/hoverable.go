@@ -14,6 +14,9 @@ import (
 type HoverableOpts struct {
 	ID    string
 	Child Widget
+	// SurfaceRows, when > 0, limits the hover fill to the first N rows of the
+	// child (tool and thinking header rows highlight without tinting the body).
+	SurfaceRows int
 	// Marker is painted over column 0 of every row while hovered. Empty paints
 	// no marker (use Surface for blocks that already own column 0).
 	Marker string
@@ -38,11 +41,12 @@ type HoverableOpts struct {
 type Hoverable struct {
 	WidgetBase
 
-	Child    Widget
-	Marker   string
-	MarkerFg tui.Token
-	Surface  tui.Token
-	OnHover  func(bool)
+	Child       Widget
+	Marker      string
+	MarkerFg    tui.Token
+	Surface     tui.Token
+	SurfaceRows int
+	OnHover     func(bool)
 
 	hovered bool
 	cache   RenderCache
@@ -52,12 +56,13 @@ type Hoverable struct {
 // owner can bind it later (the wrapper paints blank until then).
 func NewHoverable(opts HoverableOpts) *Hoverable {
 	h := &Hoverable{
-		WidgetBase: NewWidgetBase(opts.ID),
-		Child:      opts.Child,
-		Marker:     opts.Marker,
-		MarkerFg:   opts.MarkerFg,
-		Surface:    opts.Surface,
-		OnHover:    opts.OnHover,
+		WidgetBase:  NewWidgetBase(opts.ID),
+		Child:       opts.Child,
+		Marker:      opts.Marker,
+		MarkerFg:    opts.MarkerFg,
+		Surface:     opts.Surface,
+		SurfaceRows: opts.SurfaceRows,
+		OnHover:     opts.OnHover,
 	}
 	if h.Child == nil {
 		h.Hide()
@@ -121,7 +126,11 @@ func (h *Hoverable) Render(w, hgt int) string {
 		child := h.Child.Render(w, hgt)
 		cv := lipgloss.NewCanvas(w, hgt)
 		if h.hovered && h.Surface != (tui.Token{}) {
-			fillRect(cv, 0, 0, hoverSurfaceWidth(child, w), hgt, h.Surface)
+			rows := hgt
+			if h.SurfaceRows > 0 && h.SurfaceRows < rows {
+				rows = h.SurfaceRows
+			}
+			fillRect(cv, 0, 0, hoverSurfaceWidth(child, w), rows, h.Surface)
 		}
 		drawCells(cv, child, 0, 0, w, hgt)
 		if h.hovered && h.Marker != "" {

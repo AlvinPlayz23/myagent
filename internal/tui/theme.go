@@ -102,19 +102,26 @@ func paletteFromTokens(t Tokens) palette {
 // newTokens builds the OpenCode v2-inspired semantic palette. Every token dims
 // toward background.base so hover and disabled shades stay consistent.
 func newTokens() Tokens {
+	// The default palette follows the kimi-code ink model: a flat, mostly
+	// monochrome set where text tiers do the work, plus one cool primary, a
+	// teal accent, amber for user prompts, and purple for shell mode.
 	bgBase := adaptiveColor{Light: lipgloss.Color("#FFFFFF"), Dark: lipgloss.Color("#0A0A0A")}
-	textPrimary := adaptiveColor{Light: lipgloss.Color("#1A1A1A"), Dark: lipgloss.Color("#EEEEEE")}
-	textBright := adaptiveColor{Light: lipgloss.Color("#000000"), Dark: lipgloss.Color("#FFFFFF")}
-	textDim := adaptiveColor{Light: lipgloss.Color("#8A8A8A"), Dark: lipgloss.Color("#808080")}
-	primary := textPrimary
-	secondary := textDim
-	rule := adaptiveColor{Light: lipgloss.Color("#B8B8B8"), Dark: lipgloss.Color("#484848")}
+	textPrimary := adaptiveColor{Light: lipgloss.Color("#1A1A1A"), Dark: lipgloss.Color("#E0E0E0")}
+	textBright := adaptiveColor{Light: lipgloss.Color("#1A1A1A"), Dark: lipgloss.Color("#F5F5F5")}
+	textDim := adaptiveColor{Light: lipgloss.Color("#454545"), Dark: lipgloss.Color("#888888")}
+	primary := adaptiveColor{Light: lipgloss.Color("#1565C0"), Dark: lipgloss.Color("#4FA8FF")}
+	secondary := adaptiveColor{Light: lipgloss.Color("#00838F"), Dark: lipgloss.Color("#5BC0BE")}
+	// Lifted off the primary blue: user prompts read as bright ink, not a dark
+	// saturated accent that disappears into the background.
+	roleUser := adaptiveColor{Light: lipgloss.Color("#1565C0"), Dark: lipgloss.Color("#8CC8FF")}
+	shellMode := adaptiveColor{Light: lipgloss.Color("#7C3AED"), Dark: lipgloss.Color("#BD93F9")}
+	rule := adaptiveColor{Light: lipgloss.Color("#737373"), Dark: lipgloss.Color("#5A5A5A")}
 	userBlockBg := adaptiveColor{Light: lipgloss.Color("#FAFAFA"), Dark: lipgloss.Color("#141414")}
 	rowHoverBg := adaptiveColor{Light: lipgloss.Color("#F5F5F5"), Dark: lipgloss.Color("#1E1E1E")}
 	selectionBg := adaptiveColor{Light: lipgloss.Color("#3B7DD8"), Dark: lipgloss.Color("#FAB283")}
-	pending := adaptiveColor{Light: lipgloss.Color("#D68C27"), Dark: lipgloss.Color("#F5A742")}
-	success := adaptiveColor{Light: lipgloss.Color("#3D9A57"), Dark: lipgloss.Color("#7FD88F")}
-	failure := adaptiveColor{Light: lipgloss.Color("#D1383D"), Dark: lipgloss.Color("#E06C75")}
+	pending := adaptiveColor{Light: lipgloss.Color("#92660A"), Dark: lipgloss.Color("#E8A838")}
+	success := adaptiveColor{Light: lipgloss.Color("#0E7A38"), Dark: lipgloss.Color("#4EC87E")}
+	failure := adaptiveColor{Light: lipgloss.Color("#B91C1C"), Dark: lipgloss.Color("#E85454")}
 	diffHunk := adaptiveColor{Light: lipgloss.Color("#7086B5"), Dark: lipgloss.Color("#828BB8")}
 	categorical := adaptiveColor{Light: lipgloss.Color("#8C6FC5"), Dark: lipgloss.Color("#4C86D6")}
 	orbDim := adaptiveColor{Light: lipgloss.Color("#4A7A94"), Dark: lipgloss.Color("24")}
@@ -143,6 +150,8 @@ func newTokens() Tokens {
 			Strong:    tok(textBright),
 			Selection: tok(selectionText),
 			Inverse:   tok(chipText),
+			RoleUser:  tok(roleUser),
+			ShellMode: tok(shellMode),
 			Feedback: TextFeedbackTokens{
 				Error:   feedback(failure),
 				Warning: feedback(pending),
@@ -257,6 +266,8 @@ type theme struct {
 	orbBright       lipgloss.Style
 	textPrimary     lipgloss.Style
 	accentUser      lipgloss.Style
+	roleUser        lipgloss.Style
+	shellMode       lipgloss.Style
 	// chip is a filled badge (inverted secondary) for labels like "next" on
 	// queued follow-ups; ctx* grade the context-window indicator.
 	chip        lipgloss.Style
@@ -314,7 +325,7 @@ func newTheme() *theme {
 		// Pending is amber so it never reads as dim/muted text; success and
 		// error keep their green/red meanings. Headers stay neutral — the
 		// status icon/color carries the state, not the whole line.
-		toolPending: lipgloss.NewStyle().Foreground(t.Text.Feedback.Warning.Base.Color()),
+		toolPending: lipgloss.NewStyle().Foreground(t.Text.Action.Primary.Base()),
 		toolSuccess: lipgloss.NewStyle().Foreground(t.Text.Feedback.Success.Base.Color()),
 		toolError:   lipgloss.NewStyle().Foreground(t.Text.Feedback.Error.Base.Color()),
 		thoughtRail: lipgloss.NewStyle().Foreground(t.Text.Faint.Color()),
@@ -355,6 +366,8 @@ func newTheme() *theme {
 		// Grok-parity aliases, now derived from the same semantic tokens.
 		textPrimary: lipgloss.NewStyle().Foreground(t.Text.Base.Color()),
 		accentUser:  lipgloss.NewStyle().Foreground(t.Text.Action.Primary.Color()),
+		roleUser:    lipgloss.NewStyle().Bold(true).Foreground(t.Text.RoleUser.Color()),
+		shellMode:   lipgloss.NewStyle().Bold(true).Foreground(t.Text.ShellMode.Color()),
 		// chip is a filled badge for inline labels (queued input, modes); the
 		// inverted secondary keeps it readable without stealing the accent.
 		chip: lipgloss.NewStyle().

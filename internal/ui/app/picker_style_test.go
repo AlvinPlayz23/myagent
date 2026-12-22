@@ -25,10 +25,9 @@ func bgHex(c color.Color) string {
 	return fmt.Sprintf("#%02X%02X%02X", r>>8, g>>8, b>>8)
 }
 
-// TestCommandMenuUsesComposerSurface pins the slash menu to the composer's
-// raised surface for every theme: each non-selected row cell, including the
-// scrollbar column, carries Background.Raised.Base. The selected row keeps its
-// selection fill instead.
+// TestCommandMenuUsesComposerSurface pins the attached completion menu to the
+// kimi-code look: rounded focused border, raised surface inside, and the →
+// pointer with no full-row selection fill.
 func TestCommandMenuUsesComposerSurface(t *testing.T) {
 	host := pickerHost()
 	host.picker = tui.KitPickerState{
@@ -51,22 +50,24 @@ func TestCommandMenuUsesComposerSurface(t *testing.T) {
 	uv.NewStyledString(raw).Draw(cv, uv.Rect(0, 0, 80, 24))
 	th := kit.DefaultTheme()
 	wantSurface := bgHex(th.Background.Raised.Base.Color())
-	wantSelection := bgHex(th.Background.Selection.Color())
-	for y := s.menuR.Y; y < s.menuR.Y+s.menuR.H; y++ {
-		selectedRow := y == s.menuR.Y+1
-		for x := s.menuR.X; x < s.menuR.X+s.menuR.W; x++ {
+	wantBorder := bgHex(th.Border.Base.Focused())
+	topLeft := cv.CellAt(s.menuR.X, s.menuR.Y)
+	if topLeft == nil || topLeft.Content != "╭" || bgHex(topLeft.Style.Fg) != wantBorder {
+		t.Fatalf("menu top-left corner = %+v, want rounded border in %s", topLeft, wantBorder)
+	}
+	for y := s.menuR.Y + 1; y < s.menuR.Y+s.menuR.H-1; y++ {
+		for x := s.menuR.X + 1; x < s.menuR.X+s.menuR.W-1; x++ {
 			cell := cv.CellAt(x, y)
 			if cell == nil {
 				t.Fatalf("menu cell %d,%d missing", x, y)
 			}
-			want := wantSurface
-			if selectedRow && x < s.menuR.X+s.menuR.W-1 {
-				want = wantSelection
-			}
-			if got := bgHex(cell.Style.Bg); got != want {
-				t.Fatalf("menu cell %d,%d bg = %q, want %q", x, y, got, want)
+			if got := bgHex(cell.Style.Bg); got != wantSurface {
+				t.Fatalf("menu cell %d,%d bg = %q, want %q", x, y, got, wantSurface)
 			}
 		}
+	}
+	if plain := ansi.Strip(raw); !strings.Contains(plain, "→ /models") {
+		t.Fatal("selected row is missing the completion → pointer")
 	}
 }
 
@@ -190,5 +191,50 @@ func TestCommandMenuStartsInlineWithoutDialog(t *testing.T) {
 	}
 	if len(host.keys) == 0 || host.keys[len(host.keys)-1] != "esc" {
 		t.Fatalf("forwarded keys = %v, want trailing esc", host.keys)
+	}
+}
+
+// Composer pickers (@ files, $ skills, /effort) attach above the composer
+// instead of opening a modal dialog.
+func TestComposerPickersAttachToComposer(t *testing.T) {
+	cases := []struct {
+		name  string
+		state tui.KitPickerState
+	}{
+		{"files", tui.KitPickerState{Kind: "files", Mode: tui.KitPickerList, Inline: true,
+			SelectedID: "main.go", Items: []tui.KitPickerItem{{ID: "main.go", Title: "main.go"}}}},
+		{"skills", tui.KitPickerState{Kind: "skills", Mode: tui.KitPickerList, Inline: true,
+			SelectedID: "review", Items: []tui.KitPickerItem{{ID: "review", Title: "$review", Desc: "review the diff"}}}},
+		{"effort", tui.KitPickerState{Kind: "effort", Mode: tui.KitPickerSlider, Inline: true,
+			Title: "Reasoning effort", SelectedID: "2",
+			Items: []tui.KitPickerItem{
+				{ID: "0", Title: "Low", Desc: "fast"},
+				{ID: "1", Title: "Medium", Desc: "balanced"},
+				{ID: "2", Title: "High", Desc: "deeper reasoning"},
+			}}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			host := pickerHost()
+			host.picker = tc.state
+			s := newTestShell(host)
+			s.Sync()
+			raw := s.Render(80, 24)
+			if s.pickerOpen || s.panelOpen || s.dialogs.Modal() {
+				t.Fatalf("picker opened as a modal: picker=%v panel=%v modal=%v",
+					s.pickerOpen, s.panelOpen, s.dialogs.Modal())
+			}
+			if !s.menuOpen || s.menuR.Empty() {
+				t.Fatal("inline picker did not attach above the composer")
+			}
+			if s.menuR.Y+s.menuR.H > s.composerR.Y {
+				t.Fatalf("menu rect %+v overlaps composer %+v", s.menuR, s.composerR)
+			}
+			assertFrame(t, raw, 80, 24)
+			plain := ansi.Strip(raw)
+			if !strings.Contains(plain, "╭") || !strings.Contains(plain, "╰") {
+				t.Fatalf("attached picker is missing its rounded border:\n%s", plain)
+			}
+		})
 	}
 }

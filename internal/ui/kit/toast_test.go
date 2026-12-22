@@ -84,10 +84,10 @@ func TestToastWidthCap(t *testing.T) {
 		band int
 		want int
 	}{
-		{120, 17},
-		{80, 17},
-		{65, 17},
-		{40, 17},
+		{120, 15},
+		{80, 15},
+		{65, 15},
+		{40, 15},
 		{20, 14},
 		{16, 10},
 		{14, 8},
@@ -297,7 +297,7 @@ func TestToastVariantTints(t *testing.T) {
 				t.Fatalf("variant %d rail bg = %v, want %s", c.v, cell.Style.Bg, wantBg)
 			}
 		}
-		glyph := cv.CellAt(toastRailW+toastPadX, 1)
+		glyph := cv.CellAt(toastRailW+toastPadX, 0)
 		if glyph == nil || glyph.Content != toastGlyph(c.v) || glyph.Style.Fg == nil {
 			t.Fatalf("variant %d glyph cell = %+v", c.v, glyph)
 		}

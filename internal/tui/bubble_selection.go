@@ -60,8 +60,8 @@ func (t *transcript) userBubbleLines(b *block, width int) ([]bubbleDisplayLine, 
 		// prefixLines offset + rail + left padding.
 		col0 = max(0, width-chatBubbleRightGap-cardW) + 2
 	} else {
-		wrapW = max(1, width-3)
-		col0 = 2 // rail + padding
+		wrapW = max(1, width-toolContentIndent)
+		col0 = toolContentIndent // 2-cell marker width
 	}
 	src := strings.TrimRight(b.text, "\n")
 	rows := replayWrapPlain(src, wrapW)

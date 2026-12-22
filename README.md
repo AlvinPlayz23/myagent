@@ -65,7 +65,9 @@ has changed.
   latest output.
 - **Find actions from the prompt.** Type `/` for inline suggestions or press
   **Ctrl+P** to search commands. Open `/models` to switch models or
-  `/customize` to change startup art, composer style, and theme.
+  `/customize` to change startup art, composer style (Boxed, Ruled, or Classic),
+  tool display density (Compact, Balanced, or Detailed), and theme. The composer
+  stays pinned to the bottom of the screen.
 - **See what’s queued.** Image attachments and follow-up messages appear above
   the composer. Short dialogs prioritize the selected choice over optional help.
 
@@ -174,9 +176,11 @@ provider to enter or replace its key in the masked field, then press **Enter**
 to save it. The key is stored in `auth/providers.json`, leaving custom providers
 in `config.json` separate.
 `/customize` selects the empty-session welcome shown at startup and after
-`/new`. The default is the static `myagent` text; the optional dotted orb
-animates only while the empty welcome is visible. The choice is persisted in
-`config.json`.
+`/new`, the composer style (Boxed, Ruled, or Classic), the tool display density
+(Compact, Balanced, or Detailed), user-message style, and theme. The default
+welcome is the framed `myagent` wordmark card; the optional dotted orb animates
+only while the empty welcome is visible. The choice is persisted in
+`config.json`. The composer stays pinned to the bottom of the screen.
 `/tools` lists every tool in the active registry — the built-ins `read`,
 `write`, `edit`, and `bash`, any plugin shell tools, and the optional
 `websearch` tool when enabled — and lets you toggle each one. Disabled tools are removed from the registry and the system prompt,

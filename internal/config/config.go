@@ -96,6 +96,9 @@ type Config struct {
 	// UserAlign selects right-aligned chat bubbles ("right") or the classic
 	// full-width left card ("left"). Empty/unknown means right.
 	UserAlign string `json:"userAlign,omitempty"`
+	// LoaderStyle selects the busy animation on the TUI activity line:
+	// "spinner" (default), "shimmer" or "wave".
+	LoaderStyle string `json:"loaderStyle,omitempty"`
 	// DisabledTools lists tool names hidden from the model. Unknown names are
 	// ignored; new tools default to enabled, so this stays a deny list.
 	DisabledTools []string `json:"disabledTools,omitempty"`

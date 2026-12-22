@@ -35,7 +35,7 @@ func TestGroupAtFormats(t *testing.T) {
 	}
 }
 
-func TestGroupAtIncludesPendingButStopsAtFailedAndDuplicateReads(t *testing.T) {
+func TestGroupAtIncludesPendingButStopsAtFailed(t *testing.T) {
 	tr := newTranscript(newTheme(), newMDRenderer())
 	addDoneTool(tr, "r1", "read", map[string]any{"path": "a.go"}, "x", false)
 	tr.startTool("pending", "bash", map[string]any{"command": "go test"})
@@ -53,8 +53,8 @@ func TestGroupAtIncludesPendingButStopsAtFailedAndDuplicateReads(t *testing.T) {
 	tr3 := newTranscript(newTheme(), newMDRenderer())
 	addDoneTool(tr3, "r1", "read", map[string]any{"path": "a.go"}, "x", false)
 	addDoneTool(tr3, "r2", "read", map[string]any{"path": "a.go"}, "x", false)
-	if tr3.groupAt(0) != nil {
-		t.Fatal("group folded duplicate-path reads")
+	if g := tr3.groupAt(0); g == nil || g.end != 1 {
+		t.Fatalf("consecutive duplicate reads should still group: %+v", g)
 	}
 }
 
@@ -85,11 +85,10 @@ func TestToolGroupHeaderAndSubrows(t *testing.T) {
 
 	out := ansi.Strip(tr.render(80))
 	for _, want := range []string{
-		"● Read ×3 · ● Ran ×2 · ● Search",
-		"├ Read 3 files",
-		"├ Ran ×2",
-		"└ Search go release",
-		"ctrl+o to expand",
+		"● Read 3 files, ran 2 commands, ran 1 web search",
+		"├ reading 3 files",
+		"├ running 2 commands",
+		"└ running go release",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("group output missing %q: %q", want, out)
@@ -108,7 +107,7 @@ func TestToolGroupShowsDuration(t *testing.T) {
 		tr.blocks[len(tr.blocks)-1].toolDur = 750 * time.Millisecond
 	}
 	out := ansi.Strip(tr.render(80))
-	if !strings.Contains(out, "● Read ×2 · 1.5s") {
+	if !strings.Contains(out, "● Read 2 files · 1.5s") {
 		t.Fatalf("group duration missing: %q", out)
 	}
 }
@@ -125,11 +124,11 @@ func TestPendingJoinsGroupButFailedStaysSeparate(t *testing.T) {
 
 	out := ansi.Strip(tr.render(80))
 	for _, want := range []string{
-		"   " + toolAnimFrames[0] + " ● Read ×2 · ● Ran",
-		"   └ Ran go test ./...",
-		"   ● Ran false",
+		toolAnimFrames[0] + " Read 2 files, ran 1 command",
+		"└ running $ go test ./...",
+		"✗ Ran a command · $ false · error",
 		"boom",
-		"   ● Read ×2",
+		"● Read 2 files",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q in:\n%s", want, out)
@@ -143,20 +142,20 @@ func TestGroupHeaderSpinsWhilePendingThenSettles(t *testing.T) {
 	tr.startTool("running", "bash", map[string]any{"command": "go test ./..."})
 
 	first := ansi.Strip(tr.render(80))
-	if !strings.Contains(first, "   "+toolAnimFrames[0]+" ● Read · ● Ran") {
+	if !strings.Contains(first, toolAnimFrames[0]+" Read 1 file, ran 1 command") {
 		t.Fatalf("running group header missing spinner: %q", first)
 	}
-	if !strings.Contains(first, "└ "+toolAnimFrames[0]+" Ran go test ./...") {
-		t.Fatalf("pending subrow missing spinner: %q", first)
+	if !strings.Contains(first, "└ running $ go test ./...") {
+		t.Fatalf("live tail missing running subject: %q", first)
 	}
 	tr.advanceAnimations(toolAnimInterval)
 	second := ansi.Strip(tr.render(80))
-	if !strings.Contains(second, "   "+toolAnimFrames[1]+" ● Read · ● Ran") {
+	if !strings.Contains(second, toolAnimFrames[1]+" Read 1 file, ran 1 command") {
 		t.Fatalf("group spinner did not advance: %q", second)
 	}
 	tr.endTool("running", types.TextResult("ok", nil), false)
 	done := ansi.Strip(tr.render(80))
-	if !strings.Contains(done, "   ● Read · ● Ran") {
+	if !strings.Contains(done, "● Read 1 file, ran 1 command") {
 		t.Fatalf("completed group header did not settle: %q", done)
 	}
 	if strings.Contains(done, toolAnimFrames[0]) {
@@ -164,21 +163,21 @@ func TestGroupHeaderSpinsWhilePendingThenSettles(t *testing.T) {
 	}
 }
 
-func TestSeparateModeDisablesGroupsAndReadFolding(t *testing.T) {
+func TestDetailedDensityDisablesGroups(t *testing.T) {
 	tr := newTranscript(newTheme(), newMDRenderer())
 	for _, name := range []string{"a.go", "b.go"} {
 		addDoneTool(tr, name, "read", map[string]any{"path": name}, "x", false)
 	}
-	tr.setGroupTools(false)
+	tr.setDensity(toolDensityDetailed)
 	out := ansi.Strip(tr.render(80))
-	if strings.Contains(out, "└ Read 2 files") || strings.Contains(out, "Read ×2") {
-		t.Fatalf("separate mode still grouped: %q", out)
+	if strings.Contains(out, "reading 2 files") || strings.Contains(out, "Read 2 files") {
+		t.Fatalf("detailed density still grouped: %q", out)
 	}
-	if !strings.Contains(out, "   ● Read a.go") || !strings.Contains(out, "   ● Read b.go") {
-		t.Fatalf("separate mode lost individual calls: %q", out)
+	if !strings.Contains(out, "● Read a.go") || !strings.Contains(out, "● Read b.go") {
+		t.Fatalf("detailed density lost individual calls: %q", out)
 	}
 	if tr.groupAt(0) != nil {
-		t.Fatal("groupAt ignored separate mode")
+		t.Fatal("groupAt ignored detailed density")
 	}
 }
 
@@ -208,24 +207,33 @@ func TestKitBlocksMirrorGroupedRender(t *testing.T) {
 	if !ok || kind.KitKind() != "tool" {
 		t.Fatalf("group run missing tool kind: %T", runs[0])
 	}
-	if plain := ansi.Strip(runs[0].Render(80)); !strings.Contains(plain, "└ Read 2 files") {
-		t.Fatalf("group run render = %q", plain)
+	want := ansi.Strip(m.transcript.renderToolGroup(m.transcript.groupAt(0), 80))
+	if plain := ansi.Strip(runs[0].Render(80)); plain != want {
+		t.Fatalf("group run render = %q, want %q", plain, want)
 	}
 
-	m.transcript.setGroupTools(false)
+	m.transcript.setDensity(toolDensityDetailed)
 	if runs = m.KitBlocks(); len(runs) != 2 {
-		t.Fatalf("separate KitBlocks = %d runs, want 2", len(runs))
+		t.Fatalf("detailed KitBlocks = %d runs, want 2", len(runs))
 	}
 }
 
 func TestNormalizeToolDisplay(t *testing.T) {
-	for _, value := range []string{"", "nonsense", "GROUPED"} {
-		if got := normalizeToolDisplay(value); got != toolDisplayGrouped {
-			t.Errorf("normalizeToolDisplay(%q) = %q, want grouped", value, got)
+	for _, value := range []string{"", "nonsense", "BALANCED"} {
+		if got := normalizeToolDisplay(value); got != toolDensityBalanced {
+			t.Errorf("normalizeToolDisplay(%q) = %q, want balanced", value, got)
 		}
 	}
-	if got := normalizeToolDisplay("separate"); got != toolDisplaySeparate {
-		t.Errorf("normalizeToolDisplay(separate) = %q", got)
+	cases := map[string]toolDensity{
+		"compact":  toolDensityCompact,
+		"grouped":  toolDensityBalanced,
+		"separate": toolDensityDetailed,
+		"detailed": toolDensityDetailed,
+	}
+	for value, want := range cases {
+		if got := normalizeToolDisplay(value); got != want {
+			t.Errorf("normalizeToolDisplay(%q) = %q, want %q", value, got, want)
+		}
 	}
 }
 
@@ -246,13 +254,13 @@ func TestToolDisplayCustomizeAppliesAndPersists(t *testing.T) {
 	}
 	m.customize.sel = group
 	m.confirmCustomize()
-	if got := m.currentCustomizeChoice(group); got != 0 {
-		t.Fatalf("current tool display choice = %d, want grouped (0)", got)
+	if got := m.currentCustomizeChoice(group); got != 1 {
+		t.Fatalf("current tool display choice = %d, want balanced (1)", got)
 	}
 	m.customize.move(1)
 	m.confirmCustomize()
-	if m.toolDisplay != toolDisplaySeparate || saved != toolDisplaySeparate || m.transcript.groupTools {
-		t.Fatalf("separate not applied: %q saved=%q grouped=%v", m.toolDisplay, saved, m.transcript.groupTools)
+	if m.toolDisplay != toolDensityDetailed || saved != toolDensityDetailed || m.transcript.density != toolDensityDetailed {
+		t.Fatalf("detailed not applied: %q saved=%q density=%q", m.toolDisplay, saved, m.transcript.density)
 	}
 	if m.customize.active {
 		t.Fatal("customize panel stayed open after saving")
@@ -320,17 +328,17 @@ func TestToolDisplayConfigCallbackDoesNotClobberOtherSettings(t *testing.T) {
 	}
 	m := &model{}
 	m.configurePersistedSettings(snapshot)
-	if m.toolDisplay != toolDisplayGrouped {
-		t.Fatalf("default tool display = %q, want grouped", m.toolDisplay)
+	if m.toolDisplay != toolDensityBalanced {
+		t.Fatalf("default tool display = %q, want balanced", m.toolDisplay)
 	}
-	if err := m.saveToolDisplay(toolDisplaySeparate); err != nil {
+	if err := m.saveToolDisplay(toolDensityDetailed); err != nil {
 		t.Fatal(err)
 	}
 	got, err := config.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ToolDisplay != "separate" || got.Theme != "tokyonight" || got.DefaultModel != "openai/model" {
+	if got.ToolDisplay != "detailed" || got.Theme != "tokyonight" || got.DefaultModel != "openai/model" {
 		t.Fatalf("config after save = %+v", got)
 	}
 }

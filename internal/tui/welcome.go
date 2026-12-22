@@ -16,6 +16,7 @@ import (
 	"context"
 	_ "embed"
 	"os/exec"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -499,31 +500,107 @@ func (m *model) homeWordmarkRows(width, height int) []string {
 	}
 }
 
-// renderHomeWordmark shares the prompt's centered column without session chrome.
-// The startup is the mark over one hint line, centered in the region with every
-// line truncated to the available width.
+// appVersion returns the build version for the welcome card.
+func appVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return info.Main.Version
+	}
+	return "dev"
+}
+
+// renderHomeWordmark renders the kimi-style framed welcome card: a rounded
+// primary border, centered wordmark and hint, and left-aligned info rows
+// (Directory, Session, Model, Version). The card is at most 75 cells wide
+// and centered in the region.
 func (m *model) renderHomeWordmark(width, height int) string {
 	if width <= 0 || height <= 0 {
 		return ""
 	}
-	rows := m.homeWordmarkRows(width, height)
-	rows = trimToHeight(rows, height)
+	primary := lipgloss.NewStyle().Foreground(m.th.tokens.Text.Action.Primary.Color())
+	label := lipgloss.NewStyle().Bold(true).Foreground(m.th.tokens.Text.Muted.Color())
+	session := "new"
+	if m.currentSessionID != nil {
+		if id := m.currentSessionID(); id != "" {
+			session = id
+		}
+	}
+	modelName := m.modelID
+	if modelName == "" {
+		modelName = "not set"
+	}
+	cwd := collapseHome(m.cwd)
+	if cwd == "" {
+		cwd = "."
+	}
 
-	// The hint is the first thing to yield on short regions, so the mark never
-	// gets pushed out by supporting copy.
-	var extras []string
-	hint := ansi.Truncate(m.welcomeHintPlain(), width, "…")
+	if width < 24 {
+		title := primary.Bold(true).Render(ansi.Truncate("Welcome to myagent!", width, "…"))
+		hint := m.th.muted.Render(ansi.Truncate("Send /help for help information.", width, "…"))
+		rows := []string{"", centerLine(title, width), centerLine(hint, width)}
+		for len(rows) < height {
+			rows = append(rows, "")
+		}
+		return strings.Join(rows[:min(len(rows), height)], "\n")
+	}
+
+	cardW := min(width, 75)
+	innerW := max(1, cardW-4)
+	inner := func(s string) string {
+		s = ansi.Truncate(s, innerW, "…")
+		if pad := innerW - ansi.StringWidth(s); pad > 0 {
+			s += strings.Repeat(" ", pad)
+		}
+		return primary.Render("│") + "  " + s + primary.Render("│")
+	}
+	blank := primary.Render("│") + strings.Repeat(" ", cardW-2) + primary.Render("│")
+
+	// Header: the wordmark mark, else a bold heading. Fits inside innerW.
+	mark := m.homeWordmarkRows(innerW, 99)
+	var content []string
+	content = append(content, blank)
+	if len(mark) > 0 {
+		for _, row := range mark {
+			content = append(content, inner(row))
+		}
+	} else {
+		content = append(content, inner(centerLine(primary.Bold(true).Render("Welcome to myagent!"), innerW)))
+	}
+	hint := ansi.Truncate(m.welcomeHintPlain(), innerW, "…")
 	if hint != "" {
-		extras = append(extras, "", centerLine(m.th.muted.Render(hint), width))
+		content = append(content, blank)
+		content = append(content, inner(centerLine(m.th.muted.Render(hint), innerW)))
 	}
-	if len(rows) > 0 && len(rows)+len(extras) <= height {
-		rows = append(rows, extras...)
+	content = append(content, blank)
+	info := [][2]string{
+		{"Directory: ", cwd},
+		{"Session:   ", session},
+		{"Model:     ", modelName},
+		{"Version:   ", appVersion()},
 	}
+	for _, kv := range info {
+		content = append(content, inner(label.Render(kv[0])+kv[1]))
+	}
+	content = append(content, blank)
 
-	top := max(0, (height-len(rows))/2)
+	lines := make([]string, 0, len(content)+2)
+	lines = append(lines, primary.Render("╭"+strings.Repeat("─", cardW-2)+"╮"))
+	lines = append(lines, content...)
+	lines = append(lines, primary.Render("╰"+strings.Repeat("─", cardW-2)+"╯"))
+
+	// Center the card horizontally in the region and place it in the top third
+	// of the vertical space so the composer stays visually anchored below.
+	x := max(0, (width-cardW)/2)
+	left := strings.Repeat(" ", x)
+	for i, line := range lines {
+		lines[i] = left + line
+	}
+	if len(lines) > height {
+		lines = lines[:height]
+	}
+	top := max(0, (height-len(lines))/3)
 	out := make([]string, 0, height)
 	out = append(out, make([]string, top)...)
-	out = append(out, rows...)
+	out = append(out, lines...)
 	for len(out) < height {
 		out = append(out, "")
 	}

@@ -19,9 +19,10 @@ func (s *Shell) syncPicker() {
 		s.closeCommandMenu()
 		return
 	}
-	// A typed "/" gets the inline command menu above the composer; ctrl+p
-	// keeps the modal palette. Both paths close the other surface.
-	if state.Kind == "commands" && state.Inline {
+	// Inline pickers attach to the composer: the typed "/" command menu plus
+	// the @ file, $ skill, and /effort pickers. Ctrl+P and the other panels
+	// keep their modal dialogs. Both paths close the other surface.
+	if state.Inline {
 		s.closePicker()
 		s.closePanel()
 		s.syncCommandMenu(state)

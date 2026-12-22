@@ -29,13 +29,23 @@ func newComposer(shell *Shell, host tui.KitHost) *composerWidget {
 		ID:     c.ID,
 		Widget: c,
 		OnFocus: func() {
+			c.setComposerFocus(true)
 			c.MarkDirty()
 		},
 		OnBlur: func() {
+			c.setComposerFocus(false)
 			c.MarkDirty()
 		},
 	}
 	return c
+}
+
+// setComposerFocus tells the host whether the composer owns keyboard focus so
+// the boxed frame can brighten its border.
+func (c *composerWidget) setComposerFocus(focused bool) {
+	if f, ok := c.host.(interface{ KitComposerFocus(bool) }); ok {
+		f.KitComposerFocus(focused)
+	}
 }
 
 func (c *composerWidget) setContent(s string) {

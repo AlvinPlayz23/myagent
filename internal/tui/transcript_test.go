@@ -157,22 +157,23 @@ func TestToolHeaderParts(t *testing.T) {
 	cases := []struct {
 		name       string
 		args       map[string]any
+		wantVerb   string
 		wantName   string
 		wantTarget string
 	}{
-		{"read", map[string]any{"path": "a.go"}, "Read", "a.go"},
-		{"read", map[string]any{"file_path": "b.go"}, "Read", "b.go"},
-		{"edit", map[string]any{"path": "c.go"}, "Edit", "c.go"},
-		{"write", map[string]any{"path": "d.go"}, "Write", "d.go"},
-		{"bash", map[string]any{"command": "go build ./..."}, "Ran", "go build ./..."},
-		{"bash", map[string]any{"command": "one\ntwo"}, "Ran", "one …"},
-		{"websearch", map[string]any{"query": "latest go release"}, "Search", "latest go release"},
-		{"grep", nil, "grep", ""},
+		{"read", map[string]any{"path": "a.go"}, "Read", "", "a.go"},
+		{"read", map[string]any{"file_path": "b.go"}, "Read", "", "b.go"},
+		{"edit", map[string]any{"path": "c.go"}, "Edit", "", "c.go"},
+		{"write", map[string]any{"path": "d.go"}, "Write", "", "d.go"},
+		{"bash", map[string]any{"command": "go build ./..."}, "Ran", "a command", "$ go build ./..."},
+		{"bash", map[string]any{"command": "one\ntwo"}, "Ran", "a command", "$ one …"},
+		{"websearch", map[string]any{"query": "latest go release"}, "Search", "", "latest go release"},
+		{"grep", nil, "Search", "", ""},
 	}
 	for _, tc := range cases {
-		name, target := tr.toolHeaderParts(&block{kind: blockTool, toolName: tc.name, toolArgs: tc.args})
-		if name != tc.wantName || target != tc.wantTarget {
-			t.Errorf("toolHeaderParts(%q) = (%q, %q), want (%q, %q)", tc.name, name, target, tc.wantName, tc.wantTarget)
+		verb, name, target := tr.toolHeaderParts(&block{kind: blockTool, toolName: tc.name, toolArgs: tc.args})
+		if verb != tc.wantVerb || name != tc.wantName || target != tc.wantTarget {
+			t.Errorf("toolHeaderParts(%q) = (%q, %q, %q), want (%q, %q, %q)", tc.name, verb, name, target, tc.wantVerb, tc.wantName, tc.wantTarget)
 		}
 	}
 }
@@ -201,18 +202,12 @@ func TestRenderToolShowsMarkerAndMetadata(t *testing.T) {
 	tr.endTool("call", types.TextResult("line one\nline two", nil), false)
 
 	plain := ansi.Strip(tr.renderTool(b, 80))
-	if !strings.Contains(plain, "   ● Read main.go") {
-		t.Fatalf("missing dot/verb tool row: %q", plain)
+	if !strings.Contains(plain, "● Read main.go · 2 lines") {
+		t.Fatalf("missing dot/verb tool row with chip: %q", plain)
 	}
-	// endTool overwrites the pinned duration with the real elapsed time, so
-	// assert the metadata shape rather than an exact duration value.
 	lines := strings.Split(plain, "\n")
-	if strings.Contains(lines[0], "2 lines") {
-		t.Fatalf("metadata rode the call row: %q", plain)
-	}
-	if len(lines) < 2 || !strings.Contains(lines[1], "└ ") ||
-		!strings.Contains(lines[1], "2 lines") || !strings.Contains(lines[1], "17 B") {
-		t.Fatalf("metadata is not on its own leader row: %q", plain)
+	if len(lines) < 2 || !strings.Contains(lines[1], "line one") {
+		t.Fatalf("outcome preview missing: %q", plain)
 	}
 }
 
@@ -224,7 +219,7 @@ func TestRenderToolPendingHasNoMetadata(t *testing.T) {
 	if strings.Contains(plain, "└") {
 		t.Fatalf("pending tool rendered metadata: %q", plain)
 	}
-	if !strings.Contains(plain, "   "+toolAnimFrames[0]+" Ran go test ./...") {
+	if !strings.Contains(plain, toolAnimFrames[0]+" Ran a command · $ go test ./...") {
 		t.Fatalf("pending tool missing header: %q", plain)
 	}
 }
@@ -239,18 +234,21 @@ func TestFoldReadsCollapsesConsecutiveReads(t *testing.T) {
 	}
 
 	out := ansi.Strip(tr.render(80))
-	if !strings.Contains(out, "● Read ×3") || !strings.Contains(out, "└ Read 3 files") {
+	if !strings.Contains(out, "● Read 3 files") {
 		t.Fatalf("reads were not grouped: %q", out)
+	}
+	if strings.Contains(out, "reading 3 files") {
+		t.Fatalf("single-kind group repeated its title as a subrow: %q", out)
 	}
 
 	// ctrl+o restores the individual read blocks.
 	tr.toggleExpand()
 	expanded := ansi.Strip(tr.render(80))
-	if strings.Contains(expanded, "● Read ×3") {
+	if strings.Contains(expanded, "Read 3 files") {
 		t.Fatalf("expanded view kept the group: %q", expanded)
 	}
 	for _, path := range []string{"a.go", "b.go", "c.go"} {
-		if !strings.Contains(expanded, "   ● Read "+path) {
+		if !strings.Contains(expanded, "● Read "+path) {
 			t.Fatalf("expanded view missing individual read %q: %q", path, expanded)
 		}
 	}
@@ -266,14 +264,14 @@ func TestGroupIncludesPendingButSkipsDuplicateRuns(t *testing.T) {
 		t.Fatalf("pending read did not join the group: %+v", group)
 	}
 
-	// Duplicate paths stay separate.
+	// Consecutive duplicate paths also group in the kimi density model.
 	tr2 := newTranscript(newTheme(), newMDRenderer())
 	for _, id := range []string{"d1", "d2"} {
 		tr2.startTool(id, "read", map[string]any{"path": "same.go"})
 		tr2.endTool(id, types.TextResult("x", nil), false)
 	}
-	if group := tr2.groupAt(0); group != nil {
-		t.Fatalf("grouped duplicate-path reads: %+v", group)
+	if group := tr2.groupAt(0); group == nil || group.end != 1 {
+		t.Fatalf("duplicate-path reads did not group: %+v", group)
 	}
 }
 
@@ -353,33 +351,37 @@ func TestLongSingleLineBlocksWrapToWidth(t *testing.T) {
 	}
 }
 
-func TestMessageComponentsUseOpenCodeLayout(t *testing.T) {
+func TestMessageComponentsUseKimiLayout(t *testing.T) {
 	tr := newTranscript(newTheme(), newMDRenderer())
 	tr.setAnimations(false)
 	tr.addUser("user message")
 	user := ansi.Strip(tr.renderBlock(tr.blocks[0], 40))
-	if !strings.Contains(user, "┃ user message") {
-		t.Fatalf("user card missing heavy left rail and padding: %q", user)
+	if !strings.HasPrefix(user, "❯ user message") {
+		t.Fatalf("user message missing flat ❯ marker: %q", user)
 	}
 
 	tr.beginAssistant()
 	tr.appendAssistantDelta("assistant message")
+	tr.endAssistant()
 	assistant := ansi.Strip(tr.renderBlock(tr.blocks[len(tr.blocks)-1], 40))
-	if !strings.Contains(assistant, "   assistant message") {
-		t.Fatalf("assistant markdown missing three-cell indent: %q", assistant)
+	if !strings.HasPrefix(assistant, "  assistant message") {
+		t.Fatalf("assistant markdown missing two-cell indent: %q", assistant)
+	}
+	if strings.Contains(assistant, "●") {
+		t.Fatalf("assistant markdown must not carry a bullet dot: %q", assistant)
 	}
 
 	tr.startTool("call", "read", map[string]any{"path": "main.go"})
 	tool := ansi.Strip(tr.renderBlock(tr.blocks[len(tr.blocks)-1], 40))
-	if !strings.Contains(tool, "   "+toolAnimFrames[0]+" Read main.go") {
-		t.Fatalf("pending tool missing status icon column: %q", tool)
+	if !strings.Contains(tool, toolAnimFrames[0]+" Read main.go") {
+		t.Fatalf("pending tool missing status marker: %q", tool)
 	}
 
 	tr.beginThinking()
 	tr.appendThinkingDelta("reasoning")
 	thinking := ansi.Strip(tr.renderBlock(tr.blocks[len(tr.blocks)-1], 40))
-	if !strings.Contains(thinking, "   Thinking") || !strings.Contains(thinking, "   ┊ reasoning") {
-		t.Fatalf("thinking block missing indented header and rail: %q", thinking)
+	if !strings.Contains(thinking, "● Thinking") || !strings.Contains(thinking, "  reasoning") {
+		t.Fatalf("thinking block missing header + dim body: %q", thinking)
 	}
 }
 
@@ -390,6 +392,7 @@ func TestMessageComponentsUseOpenCodeLayout(t *testing.T) {
 func TestAssistantContentAlignsWithComposer(t *testing.T) {
 	m := newPanelModel()
 	const width = 76
+	m.onResize(width, 24)
 	m.transcript.beginAssistant()
 	m.transcript.appendAssistantDelta("assistant paragraph\n\n- list body\n\n1. ordered body")
 	block := ansi.Strip(m.transcript.renderBlock(m.transcript.blocks[0], width))
@@ -416,11 +419,11 @@ func TestAssistantContentAlignsWithComposer(t *testing.T) {
 	}
 	composerCol := ansi.StringWidth(composerLine[:strings.Index(composerLine, "prompt")])
 
-	if got := column("assistant paragraph"); got != 3 {
-		t.Fatalf("assistant paragraph column = %d, want 3", got)
+	if got := column("assistant paragraph"); got != 2 {
+		t.Fatalf("assistant paragraph column = %d, want 2", got)
 	}
-	if got := column("•"); got != 3 {
-		t.Fatalf("assistant bullet column = %d, want 3", got)
+	if got := column("•"); got != 2 {
+		t.Fatalf("assistant bullet column = %d, want 2", got)
 	}
 	if got := column("list body"); got != composerCol {
 		t.Fatalf("assistant bullet body column = %d, composer input column = %d", got, composerCol)

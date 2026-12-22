@@ -121,7 +121,7 @@ func (m *model) kitModelPicker() KitPickerState {
 			if m.models.query == "" {
 				state.SelectedID = item.Ref()
 			}
-			metadata = append(metadata, "✓ current")
+			metadata = append(metadata, "← current")
 		}
 		if item.ContextWindow > 0 {
 			metadata = append(metadata, fmt.Sprintf("%dk", item.ContextWindow/1000))
@@ -251,7 +251,7 @@ func kitSessionItem(info session.Info, current, allDirs bool) KitPickerItem {
 	}
 	meta := make([]string, 0, 4)
 	if current {
-		meta = append(meta, "● current")
+		meta = append(meta, "← current")
 	}
 	if info.MessageCount > 0 {
 		meta = append(meta, fmt.Sprintf("%d msg%s", info.MessageCount, pluralS(info.MessageCount)))
@@ -276,6 +276,7 @@ func (m *model) kitEffortPicker() KitPickerState {
 		Mode:       KitPickerSlider,
 		Title:      "Reasoning effort",
 		SelectedID: strconv.Itoa(m.effort.sel),
+		Inline:     true,
 	}
 	for i, choice := range effortChoices {
 		isCurrent := choice.effort == current
@@ -283,9 +284,9 @@ func (m *model) kitEffortPicker() KitPickerState {
 		desc := choice.description
 		switch {
 		case isCurrent && isDefault:
-			desc += "  (current) · myagent default"
+			desc += "  ← current · myagent default"
 		case isCurrent:
-			desc += "  (current)"
+			desc += "  ← current"
 		case isDefault:
 			desc += "  (myagent default)"
 		}
@@ -328,7 +329,7 @@ func (m *model) kitCustomizePicker() KitPickerState {
 	for i, row := range m.customize.choices() {
 		footer := ""
 		if m.rowIsCurrent(row) {
-			footer = "(current)"
+			footer = "← current"
 		}
 		state.Items = append(state.Items, KitPickerItem{
 			ID:     "choice:" + strconv.Itoa(i),
@@ -477,6 +478,7 @@ func (m *model) kitFilePicker() KitPickerState {
 		Title:        "Files",
 		Hint:         "↑/↓ select, enter or tab insert",
 		ConfirmLabel: "insert",
+		Inline:       true,
 	}
 	if path, ok := m.files.selected(); ok {
 		state.SelectedID = path
@@ -497,6 +499,7 @@ func (m *model) kitSkillPicker() KitPickerState {
 		Title:        "Skills",
 		Hint:         "↑/↓ select, enter or tab insert",
 		ConfirmLabel: "insert",
+		Inline:       true,
 	}
 	if skill, ok := m.skills.selected(); ok {
 		state.SelectedID = skill.Name

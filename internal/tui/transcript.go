@@ -16,10 +16,9 @@ import (
 // blockKind discriminates a transcript block.
 type blockKind int
 
-// toolContentIndent is the three-cell message indent plus the two-cell tool
-// icon column. Per-tool renderers share it so their bodies stay aligned with
-// the header and with each other.
-const toolContentIndent = 5
+// toolContentIndent is the two-cell message marker width. Bodies and
+// continuations line up directly under the header text.
+const toolContentIndent = 2
 
 // toolAnimFrames and toolAnimInterval drive the pending-tool spinner. 120 ms
 // per quarter-turn reads as a smooth rotation instead of a flicker. With
@@ -43,10 +42,6 @@ const (
 	// larger gap parked them near the middle of wide terminals.
 	chatBubbleRightGap = 2
 )
-
-// toolAnimFrames is the running-tool spinner: a half circle that turns. Every
-// tool shares it because the dot already carries state, not tool kind.
-var toolAnimFrames = []string{"◐", "◓", "◑", "◒"}
 
 // toolDotGlyph is the shared solid-dot status mark: completed tools/agents
 // render it in success colour, failed ones reuse it in error red (see
@@ -78,6 +73,8 @@ type block struct {
 	noticeDetail string
 
 	// tool fields
+	// toolOpen is the per-block click toggle for a tool body.
+	toolOpen   bool
 	toolCallID string
 	toolName   string
 	toolArgs   map[string]any
@@ -133,10 +130,15 @@ type transcript struct {
 	blocks   []*block
 	expanded bool // global collapse/expand for tool blocks (pi's ctrl+o)
 
-	// groupTools folds consecutive completed tool calls into one summary row.
-	// It is the "Grouped" /customize choice; "Separate" disables it (and the
-	// legacy read-only fold) so each call keeps its own state row.
-	groupTools bool
+	// density selects how consecutive tool calls collapse: compact folds them
+	// to one summary line, balanced adds one subrow per tool kind, and detailed
+	// disables grouping so each call keeps its own row.
+	density toolDensity
+
+	// expandedGroups records per-group click expansion keyed by the run's first
+	// block pointer, so a group keeps its state when earlier blocks are added
+	// or removed and indices shift.
+	expandedGroups map[*block]bool
 
 	// userAlign switches wide terminals to chat-style right bubbles. Narrow
 	// terminals always keep the classic full-width left card.
@@ -177,16 +179,20 @@ type transcript struct {
 // touch records a mutation for the retained shell's dirty tracking.
 func (t *transcript) touch() { t.rev++ }
 func newTranscript(th *theme, md *mdRenderer) *transcript {
-	return &transcript{th: th, md: md, streamingIdx: -1, showThinking: true, groupTools: true, animations: true, userAlign: userAlignRight}
+	return &transcript{th: th, md: md, streamingIdx: -1, showThinking: true, density: toolDensityBalanced, animations: true, userAlign: userAlignLine}
 }
 
-// setGroupTools switches between grouped and separate tool display. A change
-// invalidates every block so the retained kit shell reflows its block runs.
-func (t *transcript) setGroupTools(group bool) {
-	if t.groupTools == group {
+// setDensity switches the tool density model (compact / balanced / detailed).
+// A change invalidates every block so the retained kit shell reflows its
+// block runs and layout offsets.
+func (t *transcript) setDensity(d toolDensity) {
+	if t.density == d {
 		return
 	}
-	t.groupTools = group
+	t.density = d
+	if d == toolDensityDetailed {
+		t.expandedGroups = nil
+	}
 	t.invalidate()
 }
 
@@ -534,29 +540,24 @@ func (t *transcript) findTool(callID string) *block {
 // entirely when thinking is hidden, so no stray separators remain. Runs of
 // consecutive completed reads fold into one summary line (kj's folded reads).
 func (t *transcript) render(width int) string {
-	var sb strings.Builder
+	// Every block is preceded by exactly one blank row and there is no trailing
+	// gap after the last block (kimi's paddingTop=1 rhythm).
+	var parts []string
 	for i := 0; i < len(t.blocks); i++ {
 		b := t.blocks[i]
 		if b.kind == blockThinking && !t.showThinking {
 			continue
 		}
 		var out string
-		// Grouping applies in the collapsed view only: ctrl+o restores the
-		// individual tool blocks with their output previews. Reads of the same
-		// path stay separate, as they did in the old read-only fold.
 		if group := t.groupAt(i); group != nil {
 			out = t.renderToolGroup(group, width)
 			i = group.end
 		} else {
 			out = t.renderBlock(b, width)
 		}
-		if sb.Len() > 0 {
-			sb.WriteByte('\n')
-		}
-		sb.WriteString(out)
-		sb.WriteByte('\n')
+		parts = append(parts, out)
 	}
-	return sb.String()
+	return strings.Join(parts, "\n\n")
 }
 
 func (t *transcript) renderBlock(b *block, width int) string {
@@ -565,6 +566,9 @@ func (t *transcript) renderBlock(b *block, width int) string {
 	frame := 0
 	if t.animations && b.kind == blockTool && !b.toolDone {
 		frame = t.animFrame
+	}
+	if b.kind == blockThinking && !b.done {
+		frame = t.railFrame
 	}
 	if b.cacheValid && b.cacheWidth == width && b.cacheExpand == t.expanded && b.cacheFrame == frame {
 		return b.cached
@@ -580,12 +584,10 @@ func (t *transcript) renderBlock(b *block, width int) string {
 	var out string
 	switch b.kind {
 	case blockUser:
-		// User messages are plain text, not markdown. Glamour emits ANSI style
-		// resets which can override the userBlock background behind the text.
-		// Keep the inner text cell stable for mouse selection.
+		// Two presentations: the kimi-style flat line (default) is a bold amber
+		// ❯ marker plus plain wrapped text; the right-aligned chat bubble stays
+		// available as a /customize option on wide terminals.
 		if t.userAlign == userAlignRight && width >= chatBubbleMinWidth {
-			// A chat-app bubble: sized to its content, capped at ~2/3 of the
-			// viewport, then pushed to the right edge.
 			maxBubble := min(chatBubbleMaxWidth, min(width-6, max(24, (width*2)/3)))
 			contentWidth := 0
 			for _, line := range strings.Split(b.text, "\n") {
@@ -596,26 +598,52 @@ func (t *transcript) renderBlock(b *block, width int) string {
 			cardW := min(maxBubble, max(10, contentWidth+3))
 			body := strings.TrimRight(wrapPlain(b.text, max(1, cardW-3)), "\n")
 			card := t.th.userBlockRight.Width(cardW).Render(body)
-			// Hug the right edge so the bubble reads as a sent message rather
-			// than a block floating in the middle of the transcript.
 			out = prefixLines(card, strings.Repeat(" ", max(0, width-chatBubbleRightGap-lipgloss.Width(card))))
 			break
 		}
-		body := strings.TrimRight(wrapPlain(b.text, max(1, width-3)), "\n")
-		card := t.th.userBlock.
-			Border(lipgloss.Border{Left: "┃"}, false, false, false, true).
-			Padding(0, 1).
-			Width(max(1, width))
-		out = card.Render(body)
+		avail := max(1, width-toolContentIndent)
+		body := strings.TrimRight(wrapPlain(b.text, avail), "\n")
+		lines := strings.Split(body, "\n")
+		for i, line := range lines {
+			switch {
+			case i == 0:
+				lines[i] = t.th.roleUser.Render(USER_MESSAGE_BULLET) + t.th.roleUser.Render(line)
+			case line != "":
+				lines[i] = MESSAGE_INDENT + t.th.roleUser.Render(line)
+			default:
+				lines[i] = ""
+			}
+		}
+		out = strings.Join(lines, "\n")
 	case blockAssistant:
 		// Assistant-only clickable URLs: bare links get OSC 8 escapes here so
-		// user, tool, and notice blocks never become clickable.
-		out = makeURLsClickable(indentLines(strings.TrimRight(t.md.render(b.text, max(1, width-3)), "\n"), 3))
+		// user, tool, and notice blocks never become clickable. No marker dot:
+		// the answer sits at the two-cell message indent. A still-streaming
+		// answer renders in the transient (dimmed) markdown variant.
+		avail := max(1, width-toolContentIndent)
+		streaming := t.streamingIdx >= 0 && t.streamingIdx < len(t.blocks) && t.blocks[t.streamingIdx] == b
+		body := strings.TrimRight(t.md.renderMode(b.text, avail, streaming), "\n")
+		lines := strings.Split(body, "\n")
+		for i := range lines {
+			if lines[i] != "" {
+				lines[i] = MESSAGE_INDENT + lines[i]
+			}
+		}
+		out = makeURLsClickable(strings.Join(lines, "\n"))
 	case blockError:
 		// Provider errors often arrive as one giant line; wrap them to the
 		// viewport like every other plain-text block so they never run
 		// off-screen.
-		out = indentLines(t.th.errorText.Render(wrapPlain(b.text, max(1, width-3))), 3)
+		avail := max(1, width-toolContentIndent)
+		lines := strings.Split(wrapPlain(b.text, avail), "\n")
+		for i, line := range lines {
+			if i == 0 {
+				lines[i] = t.th.toolError.Render(FAILURE_MARK) + t.th.errorText.Render(line)
+			} else if line != "" {
+				lines[i] = MESSAGE_INDENT + t.th.errorText.Render(line)
+			}
+		}
+		out = strings.Join(lines, "\n")
 	case blockNotice:
 		out = t.renderNotice(b, width)
 	case blockTool:
@@ -636,65 +664,75 @@ func (t *transcript) renderBlock(b *block, width int) string {
 // Both the headline and the detail are wrapped so long single-line
 // provider errors never run off-screen.
 func (t *transcript) renderNotice(b *block, width int) string {
-	headline := indentLines(wrapPlain(b.text, max(1, width-3)), 3)
+	avail := max(1, width-toolContentIndent)
+	headline := indentLines(wrapPlain(b.text, avail), toolContentIndent)
 	if b.noticeDetail == "" {
 		return t.th.muted.Render(headline)
 	}
 	if !t.expanded {
 		return t.th.muted.Render(headline) + "\n" +
-			t.th.muted.Render(indentLines(wrapPlain("… (ctrl+o to expand)", max(1, width-3)), 3))
+			t.th.muted.Render(indentLines(wrapPlain("… (ctrl+o to expand)", avail), toolContentIndent))
 	}
-	detail := indentLines(wrapPlain(b.noticeDetail, max(1, width-3)), 3)
+	detail := indentLines(wrapPlain(b.noticeDetail, avail), toolContentIndent)
 	return t.th.muted.Render(headline) + "\n" +
 		t.th.muted.Render(detail) + "\n" +
-		t.th.muted.Render(indentLines(wrapPlain("(ctrl+o to collapse)", max(1, width-3)), 3))
+		t.th.muted.Render(indentLines(wrapPlain("(ctrl+o to collapse)", avail), toolContentIndent))
 }
 
-// renderTool renders the call row — status marker, capitalised verb and dim
-// target — then completion metadata on its own └ row and any preview or full
-// output under the two-cell marker column.
+// renderTool renders one tool call row in the kimi idiom: a state bullet,
+// bold verb (+ optional noun), dim key argument, a right-side result chip, and
+// a short outcome preview under the two-cell marker column. The whole header
+// row is one line; long arguments truncate with an ellipsis (paths keep their
+// tail, commands keep their head).
 func (t *transcript) renderTool(b *block, width int) string {
 	view := toolRendererFor(b.toolName)
-	statusStyle := t.th.toolPending
-	status := "│"
+	var marker string
+	var markerStyle lipgloss.Style
 	switch {
 	case !b.toolDone:
-		// Bold lifts the amber half-disc off the dim row so the running call is
-		// the first thing the eye lands on.
-		statusStyle = t.th.toolPending.Bold(true)
-		status = t.animationGlyphFor(b.toolName)
+		markerStyle = t.th.muted
+		marker = t.animationGlyphFor(b.toolName) + " "
 	case b.toolErr:
-		statusStyle = t.th.toolError
-		status = toolDotGlyph
+		markerStyle = t.th.toolError
+		marker = FAILURE_MARK
 	default:
-		statusStyle = t.th.toolSuccess
-		status = view.icon
+		markerStyle = t.th.toolSuccess
+		marker = STATUS_BULLET
 	}
 
+	verb, name, target := view.header(b)
+	chip := view.chip(t, b)
+
 	var sb strings.Builder
-	sb.WriteString("   ")
-	sb.WriteString(statusStyle.Render(status + " "))
-	name, target := view.header(b)
-	sb.WriteString(t.th.textPrimary.Bold(true).Render(name))
-	if target != "" {
-		if name != "" {
-			sb.WriteByte(' ')
-		}
-		// Wrap long targets to the viewport; continuation lines are indented
-		// under the target like the metadata and output bodies.
-		avail := max(1, width-toolContentIndent-len([]rune(name))-1)
-		wrapped := strings.Split(wrapPlain(target, avail), "\n")
-		for i := range wrapped {
-			wrapped[i] = t.th.muted.Render(wrapped[i])
-			if i > 0 {
-				wrapped[i] = strings.Repeat(" ", toolContentIndent+len([]rune(name))+1) + wrapped[i]
-			}
-		}
-		sb.WriteString(strings.Join(wrapped, "\n"))
+	sb.WriteString(markerStyle.Render(marker))
+	sb.WriteString(t.th.textPrimary.Bold(true).Render(verb))
+	if name != "" {
+		sb.WriteByte(' ')
+		sb.WriteString(t.th.textPrimary.Render(name))
 	}
-	if meta := view.meta(t, b); meta != "" {
-		sb.WriteByte('\n')
-		sb.WriteString(t.th.muted.Render(indentLines("└ "+wrapPlain(meta, max(1, width-toolContentIndent-2)), toolContentIndent)))
+	used := lipgloss.Width(marker) + lipgloss.Width(verb)
+	if name != "" {
+		used += 1 + lipgloss.Width(name)
+	}
+	sep := " "
+	if name != "" && target != "" {
+		sep = " · "
+	}
+	avail := max(1, width-used-lipgloss.Width(sep))
+	if chip != "" {
+		chipW := lipgloss.Width(chip) + 3
+		if avail-chipW < 8 {
+			chip = ""
+		} else {
+			avail -= chipW
+		}
+	}
+	if target != "" {
+		sb.WriteString(sep)
+		sb.WriteString(t.th.muted.Render(truncateFlex(target, avail, view.keepTail)))
+	}
+	if chip != "" {
+		sb.WriteString(t.th.muted.Render(" · " + chip))
 	}
 	// Each tool owns its body: reads preview the head, bash the tail, websearch
 	// a compact hit list, and edit/write a proposal diff. Renderers return a
@@ -702,6 +740,32 @@ func (t *transcript) renderTool(b *block, width int) string {
 	// result to show, so the block cache stays a single opaque string.
 	sb.WriteString(view.body(t, b, width))
 	return sb.String()
+}
+
+// truncateFlex shortens text to at most w cells, ending in an ellipsis. Path
+// targets keep their tail (the file name matters); commands keep their head.
+func truncateFlex(text string, w int, keepTail bool) string {
+	if w <= 0 {
+		return ""
+	}
+	if lipgloss.Width(text) <= w {
+		return text
+	}
+	if w <= 1 {
+		return TRUNCATION_ELLIPSIS
+	}
+	if keepTail {
+		r := []rune(text)
+		if len(r) > w-1 {
+			r = r[len(r)-(w-1):]
+		}
+		return TRUNCATION_ELLIPSIS + string(r)
+	}
+	r := []rune(text)
+	if len(r) > w-1 {
+		r = r[:w-1]
+	}
+	return string(r) + TRUNCATION_ELLIPSIS
 }
 
 // indentLines places every nonempty rendered line inside the message column.
@@ -934,6 +998,21 @@ func (t *transcript) thinkingOpen(b *block) bool {
 	return !b.done
 }
 
+// toggleGroup flips one tool group's member expansion from a click anywhere on
+// the group.
+func (t *transcript) toggleGroup(group *toolGroup) {
+	if group == nil || group.start < 0 || group.start >= len(t.blocks) {
+		return
+	}
+	if t.expandedGroups == nil {
+		t.expandedGroups = map[*block]bool{}
+	}
+	key := t.blocks[group.start]
+	t.expandedGroups[key] = !t.expandedGroups[key]
+	t.touch()
+	t.layout.invalidate()
+}
+
 // toggleThinkingBlock flips a single thinking block open/closed from a click
 // on its header row. The global ctrl+o toggle still expands every block.
 func (t *transcript) toggleThinkingBlock(b *block) {
@@ -946,64 +1025,91 @@ func (t *transcript) toggleThinkingBlock(b *block) {
 	b.cacheValid = false
 }
 
-// renderThinking renders an accent-highlighted label only — no glyph, fill, or
-// border — followed by a faint dotted reasoning rail. A streaming block tails
-// its newest liveThinkingLines rows; a finished block shows its first line
-// until clicked (or ctrl+o), which reveals the whole body.
-func (t *transcript) renderThinking(b *block, width int) string {
-	label := "Thought"
-	var meta string
-	if !b.done {
-		label = "Thinking (reasoning..)"
-		if n := thinkTokens(b.text); n > 0 {
-			unit := "tokens"
-			if n == 1 {
-				unit = "token"
-			}
-			meta = fmt.Sprintf(" · %d %s", n, unit)
-		}
-	} else if b.thinkTimed {
-		meta = " · " + formatThinkDur(b.thinkDur)
+// thinkingTitle paints the live "Thinking" label with a title sweep: a bright
+// band walks across the word so the live header reads as motion without a
+// spinner glyph. With animations off it stays a flat muted label.
+func (t *transcript) thinkingTitle(label string, width int) string {
+	if !t.animations {
+		return t.th.muted.Render(label)
 	}
-
+	runes := []rune(label)
+	head := (t.railFrame / 2) % max(1, len(runes))
 	var sb strings.Builder
-	sb.WriteString("   ")
-	sb.WriteString(t.th.accent.Render(label))
-	sb.WriteString(t.th.muted.Render(meta))
+	for i, r := range runes {
+		d := i - head
+		if d < 0 {
+			d = -d
+		}
+		switch {
+		case d < 1:
+			sb.WriteString(t.th.accent.Render(string(r)))
+		default:
+			sb.WriteString(t.th.muted.Render(string(r)))
+		}
+	}
+	return sb.String()
+}
+
+// renderThinking renders the kimi thinking block: "● Thinking" + a moving title
+// sweep while live, "● Thought for 4s" when done, and a dim body folded to
+// THINKING_PREVIEW_LINES rows with a fold hint. Clicking the header toggles
+// the body; ctrl+o expands every block.
+func (t *transcript) renderThinking(b *block, width int) string {
+	header := t.th.muted.Render(STATUS_BULLET)
+	if !b.done {
+		header += t.thinkingTitle("Thinking", width)
+	} else {
+		label := "Thought"
+		if b.thinkTimed {
+			label += " for " + formatThinkDur(b.thinkDur)
+		}
+		header += t.th.muted.Render(label)
+	}
 
 	body := strings.TrimRight(b.text, "\n")
 	if body == "" {
-		return sb.String()
+		return header
 	}
-	lines := strings.Split(wrapPlain(body, max(1, width-5)), "\n")
-	open := t.thinkingOpen(b)
-	// The live highlight walks the rows the reader can actually see. A collapsed
-	// block shows one body row, so the head parks there instead of flickering
-	// between the preview and the "more lines" hint.
-	head := -1
+	avail := max(1, width-toolContentIndent)
+	lines := strings.Split(wrapPlain(body, avail), "\n")
 	shown := lines
-	if !open && len(lines) > 1 {
-		shown = lines[:1]
-	} else if !b.done && !t.expanded && len(lines) > liveThinkingLines {
-		// Streaming tails its newest rows: the window scrolls up as reasoning
-		// arrives instead of pushing the rest of the transcript down a page.
-		shown = lines[len(lines)-liveThinkingLines:]
+	folded := false
+	userOpen := b.thinkUserSet && b.thinkOpen
+	switch {
+	case t.expanded || userOpen:
+		// Show the full body.
+	case b.done || b.thinkUserSet:
+		if len(lines) > THINKING_PREVIEW_LINES {
+			shown = lines[:THINKING_PREVIEW_LINES]
+			folded = true
+		}
+	default:
+		// Live blocks tail their newest preview rows.
+		if len(lines) > THINKING_PREVIEW_LINES {
+			shown = lines[len(lines)-THINKING_PREVIEW_LINES:]
+		}
 	}
-	if !b.done {
-		head = (t.railFrame / 2) % max(1, len(shown))
+	indented := make([]string, len(shown))
+	for i, line := range shown {
+		if line == "" {
+			continue
+		}
+		indented[i] = MESSAGE_INDENT + t.th.muted.Render(line)
 	}
+	var sb strings.Builder
+	sb.WriteString(header)
 	sb.WriteByte('\n')
-	sb.WriteString(t.renderThoughtRowLines(shown, head))
-	if !open && len(lines) > 1 {
+	sb.WriteString(strings.Join(indented, "\n"))
+	if folded {
 		sb.WriteByte('\n')
-		sb.WriteString(t.renderThoughtLines(fmt.Sprintf("⋯ %d more lines, click to expand", len(lines)-1), width))
-	} else if b.done && len(lines) > 1 {
-		hint := "⋯ (click to collapse)"
+		sb.WriteString(MESSAGE_INDENT + t.th.muted.Render(fmt.Sprintf("… (%d more lines, ctrl+o to expand)", len(lines)-THINKING_PREVIEW_LINES)))
+	} else if (t.expanded || userOpen) && len(lines) > THINKING_PREVIEW_LINES {
+		hint := "… (click to collapse)"
 		if t.expanded {
-			hint = "⋯ (ctrl+o to collapse)"
+			hint = "… (ctrl+o to collapse)"
 		}
 		sb.WriteByte('\n')
-		sb.WriteString(t.renderThoughtLines(hint, width))
+		sb.WriteString(MESSAGE_INDENT + t.th.muted.Render(hint))
 	}
 	return sb.String()
 }
@@ -1171,23 +1277,27 @@ func toolDisplayName(name string) string {
 		return "Search"
 	case "subagent":
 		return "Agent"
+	case "grep", "glob":
+		return "Search"
+	case "skill":
+		return "Skill"
 	}
 	// Plugin and future tools keep their own name rather than being
 	// title-cased into something the user cannot recognise.
 	return name
 }
 
-// toolHeaderParts splits the summary into a bold tool name and a dim target:
+// toolHeaderParts returns the header contract {verb, name, target}:
 //
-//	read path[:range]      → ("Read", "path[:range]")
-//	edit path              → ("Edit", "path")
-//	write path             → ("Write", "path")
-//	bash <cmd>             → ("Ran", "<cmd>")
-//	<name> {json args}     → ("<name>", "{json args}")
-func (t *transcript) toolHeaderParts(b *block) (name, target string) { return toolHeaderParts(b) }
+//	read path[:range]      → ("Read", "", "path[:range]")
+//	edit path              → ("Edit", "", "path")
+//	write path             → ("Write", "", "path")
+//	bash <cmd>             → ("Ran", "a command", "$ <cmd>")
+//	<name> {json args}     → ("<name>", "", "{json args}")
+func (t *transcript) toolHeaderParts(b *block) (verb, name, target string) { return toolHeaderParts(b) }
 
-func toolHeaderParts(b *block) (name, target string) {
-	name = b.toolName
+func toolHeaderParts(b *block) (verb, name, target string) {
+	tool := b.toolName
 	arg := func(k string) string {
 		if b.toolArgs == nil {
 			return ""
@@ -1205,27 +1315,31 @@ func toolHeaderParts(b *block) (name, target string) {
 		}
 		return arg("file_path")
 	}
-	switch name {
+	switch tool {
 	case "read", "edit", "write":
-		return toolDisplayName(name), pathArg()
+		return toolDisplayName(tool), "", pathArg()
 	case "bash":
 		cmd := arg("command")
 		if cmd == "" {
 			cmd = arg("cmd")
 		}
-		return toolDisplayName(name), firstLine(cmd)
+		cmd = firstLine(cmd)
+		if cmd != "" {
+			cmd = "$ " + cmd
+		}
+		return toolDisplayName(tool), "a command", cmd
 	case "subagent":
 		// The prompt is a full task brief; show only a truncated one-line
 		// preview in the header.
-		return toolDisplayName(name), truncateDots(strings.Join(strings.Fields(arg("prompt")), " "), 100)
+		return toolDisplayName(tool), "", truncateDots(strings.Join(strings.Fields(arg("prompt")), " "), 100)
 	case "websearch":
-		return toolDisplayName(name), truncateDots(strings.Join(strings.Fields(arg("query")), " "), 100)
+		return toolDisplayName(tool), "", truncateDots(strings.Join(strings.Fields(arg("query")), " "), 100)
 	default:
 		if len(b.toolArgs) == 0 {
-			return toolDisplayName(name), ""
+			return toolDisplayName(tool), "", ""
 		}
 		raw, _ := json.Marshal(b.toolArgs)
-		return toolDisplayName(name), string(raw)
+		return toolDisplayName(tool), "", string(raw)
 	}
 }
 
@@ -1241,7 +1355,7 @@ type toolGroup struct {
 // break the run (polling and retries remain visible individually), matching the
 // legacy read-fold rule. ctrl+o expands groups back into individual calls.
 func (t *transcript) groupAt(i int) *toolGroup {
-	if !t.groupTools || t.expanded || i < 0 || i >= len(t.blocks) {
+	if t.density == toolDensityDetailed || t.expanded || i < 0 || i >= len(t.blocks) {
 		return nil
 	}
 	first := t.blocks[i]
@@ -1249,21 +1363,10 @@ func (t *transcript) groupAt(i int) *toolGroup {
 		return nil
 	}
 	group := &toolGroup{start: i, end: i}
-	seenPaths := map[string]struct{}{}
-	if first.toolName == "read" {
-		seenPaths[t.readPath(first)] = struct{}{}
-	}
 	for j := i + 1; j < len(t.blocks); j++ {
 		b := t.blocks[j]
 		if b.kind != blockTool || b.toolErr {
 			break
-		}
-		if b.toolName == "read" {
-			path := t.readPath(b)
-			if _, duplicate := seenPaths[path]; duplicate {
-				break
-			}
-			seenPaths[path] = struct{}{}
 		}
 		group.end = j
 	}

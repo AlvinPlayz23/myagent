@@ -184,7 +184,7 @@ func TestCurrentCustomizeChoiceIndexesTheGroupsChoices(t *testing.T) {
 	// Out-of-range groups must stay harmless.
 	m := newModel(nil, nil, nil, newTheme(), newMDRenderer(), "model", "")
 	m.onResize(100, 30)
-	for _, bad := range []int{-1, 2, 6, 1 << 20} {
+	for _, bad := range []int{-1, 2, len(customizeGroups), 1 << 20} {
 		if got := m.currentCustomizeChoice(bad); got != 0 {
 			t.Errorf("currentCustomizeChoice(%d) = %d, want 0", bad, got)
 		}
@@ -196,7 +196,7 @@ func TestCurrentCustomizeChoiceIndexesTheGroupsChoices(t *testing.T) {
 // status message instead of indexing customizeGroups out of range.
 func TestCustomizeEnterOnOutOfRangeGroupDoesNotPanic(t *testing.T) {
 	m := openCustomize(t, welcomeDefault, promptDefault)
-	m.customize.sel = 6 // past the two groups
+	m.customize.sel = len(customizeGroups) // past the last group
 
 	mustNotPanic(t, "enter on an out-of-range group", func() {
 		m.onKey(tea.KeyPressMsg(tea.Key{Code: tea.KeyEnter}))

@@ -8,25 +8,22 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// DockOpts configures the composer-adjacent dock.
+// DockOpts configures the queued-prompt dock.
 type DockOpts struct {
 	ID string
 }
 
-// DockRow is one passive dock line: an accent label chip, body text, and an
-// optional right-aligned muted hint.
+// DockRow is one dock entry: a label chip, the row text, and an optional
+// right-aligned hint.
 type DockRow struct {
 	Label string
 	Text  string
 	Hint  string
 }
 
-// Dock is the bottom-stack row group that sits above the composer (§3.0.D:
-// queued-prompt dock → composer). It uses the card idiom: a left-only heavy
-// border over a raised surface. Rows are painted, never clicked.
-//
-// OpenTUI counterpart: the queued-prompt dock box. OpenCode counterpart: the
-// queued message rows above the prompt.
+// Dock is the passive band that sits above the composer (kimi-code queue
+// pane): a muted ─ divider, one `  ❯ ` row per entry, and a dim foot hint.
+// Rows are painted, never clicked.
 type Dock struct {
 	WidgetBase
 
@@ -36,7 +33,7 @@ type Dock struct {
 }
 
 // NewDock builds an empty dock. An empty dock has zero height and paints
-// nothing, so S3/S4 frames stay identical.
+// nothing.
 func NewDock(opts DockOpts) *Dock {
 	return &Dock{WidgetBase: NewWidgetBase(opts.ID)}
 }
@@ -53,46 +50,71 @@ func (d *Dock) SetRows(rows []DockRow) {
 // Any reports whether the dock has rows to paint.
 func (d *Dock) Any() bool { return len(d.Rows) > 0 }
 
-// Height returns the row count the shell should reserve.
-func (d *Dock) Height() int { return len(d.Rows) }
+// Height returns the row count the shell should reserve: top divider, one row
+// per entry, and the foot hint row.
+func (d *Dock) Height() int {
+	if len(d.Rows) == 0 {
+		return 0
+	}
+	return len(d.Rows) + 2
+}
 
 // Layout records the assigned band.
 func (d *Dock) Layout(r Rect) { d.SetBounds(r) }
 
-// Render paints one row per dock entry, clipped to the assigned cell block.
+// Render paints the divider, one row per dock entry, and the foot hint,
+// clipped to the assigned cell block.
 func (d *Dock) Render(w, h int) string {
 	if !d.Visible || w <= 0 || h <= 0 || len(d.Rows) == 0 {
 		return ""
 	}
 	return d.cache.Render(w, h, d.Rev(), func() string {
+		th := DefaultTheme()
 		lines := make([]string, 0, h)
-		for i := 0; i < h && i < len(d.Rows); i++ {
+		lines = append(lines, lipgloss.NewStyle().Foreground(th.Border.Base.Color()).
+			Render(strings.Repeat("─", w)))
+		for i := 0; i < h-2 && i < len(d.Rows); i++ {
 			lines = append(lines, d.renderRow(d.Rows[i], w))
 		}
-		return fitBlock(strings.Join(lines, "\n"), w, h)
+		for len(lines) < h-1 {
+			lines = append(lines, "")
+		}
+		foot := ""
+		for i := len(d.Rows) - 1; i >= 0; i-- {
+			if hint := strings.TrimSpace(d.Rows[i].Hint); hint != "" {
+				foot = hint
+				break
+			}
+		}
+		if foot == "" && len(d.Rows) > 0 {
+			foot = "↑ to edit · will send after current task"
+		}
+		if h >= 2 && foot != "" {
+			lines = append(lines, lipgloss.NewStyle().Foreground(th.Text.Muted.Color()).
+				Render("  "+ansi.Truncate(foot, max(1, w-2), "…")))
+		}
+		return fitBlock(strings.Join(lines[:min(len(lines), h)], "\n"), w, h)
 	})
 }
 
-// renderRow paints one dock line: ┃ gutter, accent label chip, base text, and
-// a muted right-aligned hint.
+// renderRow paints one entry as `  ❯ label  text` with a muted right hint.
 func (d *Dock) renderRow(row DockRow, w int) string {
 	th := DefaultTheme()
 	cv := lipgloss.NewCanvas(w, 1)
-	fillCells(cv, 0, 0, w, th.Background.Raised.Base.Color())
-	putGlyph(cv, 0, 0, "┃", th.Border.Base.Color())
-
-	x := 2
+	accent := lipgloss.NewStyle().Foreground(th.Text.Action.Primary.Color())
+	putGlyph(cv, 0, 0, " ", th.Text.Base.Color())
+	drawStyled(cv, 1, 0, 1, " ", accent)
+	drawStyled(cv, 2, 0, 1, "❯", accent)
+	x := 4
 	if label := strings.TrimSpace(row.Label); label != "" {
-		chip := " " + label + " "
+		chip := label + " · "
 		cw := ansi.StringWidth(chip)
 		if x+cw < w {
-			fillCells(cv, x, 0, cw, th.Background.Raised.High.Color())
-			drawStyled(cv, x, 0, cw, chip, lipgloss.NewStyle().
-				Bold(true).Foreground(th.Text.Action.Primary.Color()))
-			x += cw + 2
+			drawStyled(cv, x, 0, cw, chip,
+				lipgloss.NewStyle().Foreground(th.Text.Muted.Color()))
+			x += cw
 		}
 	}
-
 	right := w - 1
 	if hint := strings.TrimSpace(row.Hint); hint != "" {
 		hw := ansi.StringWidth(hint)
@@ -102,7 +124,6 @@ func (d *Dock) renderRow(row DockRow, w int) string {
 			right -= hw + 2
 		}
 	}
-
 	if text := strings.TrimSpace(row.Text); text != "" && right > x {
 		drawStyled(cv, x, 0, right-x, ansi.Truncate(text, right-x, "…"),
 			lipgloss.NewStyle().Foreground(th.Text.Base.Color()))
@@ -110,16 +131,7 @@ func (d *Dock) renderRow(row DockRow, w int) string {
 	return padCanvas(cv, w, 1)
 }
 
-// Key is a no-op: dock rows are passive.
-func (d *Dock) Key(tea.KeyPressMsg) bool { return false }
-
-// Mouse is a no-op: dock rows are passive.
-func (d *Dock) Mouse(tea.MouseMsg, Rect) bool { return false }
-
-// FocusTarget is nil: the dock is not focusable.
-func (d *Dock) FocusTarget() *FocusTarget { return nil }
-
-// dockRowsEqual compares the paint-relevant fields.
+// dockRowsEqual compares two dock row slices.
 func dockRowsEqual(a, b []DockRow) bool {
 	if len(a) != len(b) {
 		return false
@@ -131,3 +143,12 @@ func dockRowsEqual(a, b []DockRow) bool {
 	}
 	return true
 }
+
+// Key is a no-op: dock rows are passive.
+func (d *Dock) Key(tea.KeyPressMsg) bool { return false }
+
+// Mouse is a no-op: dock rows are passive.
+func (d *Dock) Mouse(tea.MouseMsg, Rect) bool { return false }
+
+// FocusTarget is nil: the dock is not focusable.
+func (d *Dock) FocusTarget() *FocusTarget { return nil }

@@ -178,6 +178,21 @@ func blendAdaptive(a, b adaptiveColor, level float64) adaptiveColor {
 	}
 }
 
+// NewFixedToken builds a token that resolves to one fixed color in both light
+// and dark modes. It is used for computed overlay shades such as the pointer
+// hover background.
+func NewFixedToken(c color.Color) Token {
+	ac := adaptiveColor{Light: c, Dark: c}
+	return newToken(ac, ac)
+}
+
+// Mix blends color a toward b by amount (0 keeps a, 1 returns b) in sRGB.
+// It is the exported form of the theme blend used for pointer-alpha hover
+// surfaces (background/base mixed toward text/base by 0.08 or 0.14).
+func Mix(a, b color.Color, amount float64) color.Color {
+	return blendColor(a, b, amount)
+}
+
 // blendColor mixes a toward b in sRGB. Endpoints return the original color
 // value unchanged so a 1:1 mapping never round-trips through a hex string.
 func blendColor(a, b color.Color, level float64) color.Color {
@@ -251,6 +266,9 @@ type Tokens struct {
 // Strong is the brighter-than-base emphasis role. Selection/Inverse were adopted
 // in the S1 token sweep so selection and filled badges stop borrowing action
 // roles: text.selection.base and text.inverse respectively.
+//
+// RoleUser and ShellMode are the kimi-code semantic roles: amber for user
+// prompts and purple for shell mode. They are additive to the OpenCode set.
 type TextTokens struct {
 	Base  Token
 	Muted Token
@@ -259,6 +277,8 @@ type TextTokens struct {
 	Strong    Token
 	Selection Token
 	Inverse   Token
+	RoleUser  Token
+	ShellMode Token
 	Feedback  TextFeedbackTokens
 	Action    ActionTokens
 	// provisional: text.formfield lands with the S1 kit input widgets.

@@ -15,11 +15,11 @@ func TestComposerDragCopiesPromptOnly(t *testing.T) {
 	var copied string
 	m.clipboardWrite = func(text string) error { copied = text; return nil }
 
-	// Block width 80 (>=44): padding 2, text starts at column 3, first
-	// text row is block row 1.
-	m.composerPress(1, 3, 80)  // before 'h'
-	m.composerDrag(1, 14, 80)  // after "hello world"
-	m.composerRelease(1, 14, 80)
+	// Boxed frame at width 80: border col 0, gap col 1, '>' col 2, gap col 3,
+	// so text starts at column 4 on block row 1 (below the top border).
+	m.composerPress(1, 4, 80)  // before 'h'
+	m.composerDrag(1, 15, 80)  // after "hello world"
+	m.composerRelease(1, 15, 80)
 	if copied != "hello world" {
 		t.Fatalf("copied = %q, want %q", copied, "hello world")
 	}
@@ -37,8 +37,8 @@ func TestComposerDoubleClickSelectsWord(t *testing.T) {
 	m.clipboardWrite = func(text string) error { copied = text; return nil }
 
 	for range 2 {
-		m.composerPress(1, 9, 80) // inside "world"
-		m.composerRelease(1, 9, 80)
+		m.composerPress(1, 10, 80) // inside "world"
+		m.composerRelease(1, 10, 80)
 	}
 	if copied != "world" {
 		t.Fatalf("copied = %q, want world", copied)
@@ -58,10 +58,10 @@ func TestLegacyComposerPressRoutesToPrompt(t *testing.T) {
 	m.clipboardWrite = func(text string) error { copied = text; return nil }
 	_ = m.View() // records composerStartY/EndY
 
-	row := m.composerStartY + 1 // first text row
-	m.onMouseClick(tea.MouseClickMsg{X: 3, Y: row, Button: tea.MouseLeft})
-	m.onMouseMotion(tea.MouseMotionMsg{X: 14, Y: row, Button: tea.MouseLeft})
-	m.onMouseRelease(tea.MouseReleaseMsg{X: 14, Y: row, Button: tea.MouseLeft})
+	row := m.composerStartY + 1 // first content row below the top border
+	m.onMouseClick(tea.MouseClickMsg{X: 4, Y: row, Button: tea.MouseLeft})
+	m.onMouseMotion(tea.MouseMotionMsg{X: 15, Y: row, Button: tea.MouseLeft})
+	m.onMouseRelease(tea.MouseReleaseMsg{X: 15, Y: row, Button: tea.MouseLeft})
 	if copied != "hello world" {
 		t.Fatalf("copied = %q, want %q", copied, "hello world")
 	}

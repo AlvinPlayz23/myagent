@@ -12,7 +12,7 @@ func TestCustomizeOffersAllNamedThemes(t *testing.T) {
 	SetThemeName("default")
 	t.Cleanup(func() { SetThemeName("default") })
 	m := newPanelModel()
-	if len(customizeGroups) != 6 || customizeGroups[2].section != sectionTheme {
+	if len(customizeGroups) != 7 || customizeGroups[2].section != sectionTheme {
 		t.Fatal("theme group missing")
 	}
 	for i, choice := range themeChoices {
@@ -24,7 +24,7 @@ func TestCustomizeOffersAllNamedThemes(t *testing.T) {
 			t.Fatalf("%s highlighted %+v at %d", choice.id, m.customize.selected(), m.customize.sel)
 		}
 		state, _ := m.KitPicker()
-		if len(state.Items) != len(themeChoices) || state.Items[i].Footer != "(current)" {
+		if len(state.Items) != len(themeChoices) || state.Items[i].Footer != "← current" {
 			t.Fatalf("theme picker projection: %+v", state)
 		}
 	}

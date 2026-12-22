@@ -690,3 +690,47 @@ intentional visual restyle.
 
 The TUI tests and a live terminal smoke test passed, covering command
 navigation, resize, dialog dismissal, and transcript scrolling.
+
+## 2026-12-21 — kimi-code design port
+
+The shell now follows the kimi-code TUI look across every component:
+
+- **Transcript**: one-cell global gutter, one blank row between blocks, `❯ `
+  user rows, assistant markdown at a two-cell indent with no marker dot, a
+  transient dimmed markdown variant while streaming, `● Thinking` /
+  `● Thought for Ns` rows, one-line tool headers with result chips, three-line
+  outcome previews, hover tint on the header row, and click-to-expand.
+- **Tool grouping**: compact / balanced / detailed density replaces the old
+  grouped/separate setting. Groups summarize in kimi grammar (`Read 3 files,
+  ran 2 commands · 1.4s`) and show a live tail row.
+- **Composer**: the default **Boxed** style copies kimi-code's `paddingX: 4`
+  frame: `╭─╮` top and bottom borders, `│` side borders on every content row,
+  a `> ` prompt symbol injected at columns 2–3, and a bright border while
+  focused. Bash mode (input starting with `!`) shows a `!` prompt, violet
+  border, and `! shell mode` label in the top border. The **Ruled** and
+  **Classic** styles remain in `/customize`. The composer is always pinned
+  above the status footer on every screen, including the welcome screen.
+- **Welcome**: a framed primary-border card (max 75 cells) with the centered
+  wordmark, hint, and Directory / Session / Model / Version rows.
+- **Footer**: two lines. Line 1: profile badge, model and thinking effort,
+  cwd, git branch, file chip, and a rotating tip. Line 2: activity label
+  (`Working for Ns`) or transient hint on the left, and
+  `context: N% (used/window)` on the right.
+- **Pickers, dialogs and dock**: @ file, $ skill, /effort, and typed `/`
+  pickers attach directly above the composer as a rounded-border completion
+  menu (rows use kimi-code's `→` pointer, bold primary title, dim description;
+  /effort shows a title, slider, and selected description). Ctrl+P and the
+  other panels keep their modal dialog: rounded focused border, `❯` pointer,
+  bold title, dim description, `← current` markers, group headers, key hints.
+  The dock has a `─` divider, `  ❯ ` queued rows, and a foot hint.
+- **Toasts**: compact raised strips with no blank padding rows (one row for a
+  simple notice), narrower width cap, and the variant tint on the rail and
+  glyph.
+- **Palette**: tokens follow kimi-code's colours (dark text `#E0E0E0`, strong
+  `#F5F5F5`, dim `#888888`, primary `#4FA8FF`, secondary `#5BC0BE`, warning
+  `#E8A838`, success `#4EC87E`, error `#E85454`, border `#5A5A5A`, shellMode
+  `#BD93F9`). User messages and the live activity hint use the primary blue
+  instead of amber.
+
+Verification: `go test ./...` passes; kit and app golden frames were
+regenerated for the new geometry and look.

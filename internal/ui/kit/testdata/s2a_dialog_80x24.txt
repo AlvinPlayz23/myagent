@@ -4,20 +4,20 @@
  ┃  Assistant · muse · 1.2s · 34.5 tok/s
  ┃
  ┃  The pack contains many widgets with borders and padded surfaces. This
- ┃  paragr                                                            th-
- ┃  aware    Select a model                                           al
- ┃  sizes.
- ┃           search models
- ┃
- ┃           Anthropic
- ┃           ● Claude Opus                                   ctrl+1
- ┃             Claude Sonnet                                 ctrl+2
- ┃
-             OpenAI
-        le   …                                                         Status ╮
-                                                                              │
-              cancel esc                             confirm enter            │
-                                                                              │
+ ┃  paragr╭──────────────────────────────────────────────────────────╮th-
+ ┃  aware │  Select a model                                          │al
+ ┃  sizes.│                                                          │
+ ┃        │  search models                                           │
+ ┃        │                                                          │
+ ┃        │  Anthropic                                               │
+ ┃        │  ❯ Claude Opus                                   ctrl+1  │
+ ┃        │    Claude Sonnet                                 ctrl+2  │
+ ┃        │                                                          │
+          │  OpenAI                                                  │
+        le│  …                                                       │ Status ╮
+          │                                                          │        │
+          │   cancel esc                             confirm enter   │        │
+          ╰──────────────────────────────────────────────────────────╯        │
                           ╰───────────────────────────────────────────────────╯
 
  tab focus · wheel scroll · click to open

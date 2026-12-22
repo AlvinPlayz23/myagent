@@ -29,9 +29,9 @@ func (m *model) configurePersistedSettings(persisted *config.Config) {
 	m.themeName = normalizeThemeName(persisted.Theme)
 	m.toolDisplay = normalizeToolDisplay(persisted.ToolDisplay)
 	if m.transcript != nil {
-		m.transcript.setGroupTools(m.toolDisplay == toolDisplayGrouped)
+		m.transcript.setDensity(m.toolDisplay)
 	}
-	m.saveToolDisplay = func(value toolDisplay) error {
+	m.saveToolDisplay = func(value toolDensity) error {
 		return config.Update(func(cfg *config.Config) error {
 			cfg.ToolDisplay = string(value)
 			return nil
@@ -54,6 +54,13 @@ func (m *model) configurePersistedSettings(persisted *config.Config) {
 	m.saveUserAlign = func(align userAlign) error {
 		return config.Update(func(cfg *config.Config) error {
 			cfg.UserAlign = string(align)
+			return nil
+		})
+	}
+	m.loader = normalizeLoaderStyle(persisted.LoaderStyle)
+	m.saveLoader = func(style loaderStyle) error {
+		return config.Update(func(cfg *config.Config) error {
+			cfg.LoaderStyle = string(style)
 			return nil
 		})
 	}

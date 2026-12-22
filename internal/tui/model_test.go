@@ -1060,6 +1060,7 @@ func TestImageOnlySubmissionAndBackspaceRemoval(t *testing.T) {
 
 func TestBoxedComposerStartsOneLineTall(t *testing.T) {
 	m := newModel(nil, nil, nil, newTheme(), newMDRenderer(), "model", "")
+	m.promptStyle = promptDefault
 	m.onResize(60, 20)
 
 	if got := m.composerHeight(); got != 5 {
@@ -1088,6 +1089,7 @@ func TestBoxedComposerStartsOneLineTall(t *testing.T) {
 
 func TestBoxedComposerShowsActiveProfileOnly(t *testing.T) {
 	m := newModel(nil, nil, nil, newTheme(), newMDRenderer(), "model", "")
+	m.promptStyle = promptDefault
 	m.onResize(60, 20)
 
 	plain := ansi.Strip(m.renderComposer())
@@ -1107,6 +1109,7 @@ func TestBoxedComposerShowsActiveProfileOnly(t *testing.T) {
 
 func TestBoxedComposerGrowsWithInput(t *testing.T) {
 	m := newModel(nil, nil, nil, newTheme(), newMDRenderer(), "model", "")
+	m.promptStyle = promptDefault
 	m.onResize(60, 20)
 	m.input.SetValue("line1\nline2\nline3")
 
@@ -1127,6 +1130,7 @@ func TestBoxedComposerGrowsWithInput(t *testing.T) {
 
 func TestBoxedComposerCapsGrowthOnShortTerminals(t *testing.T) {
 	m := newModel(nil, nil, nil, newTheme(), newMDRenderer(), "model", "")
+	m.promptStyle = promptDefault
 	m.onResize(60, 20)
 	if m.input.MaxHeight != 9 {
 		t.Fatalf("input MaxHeight = %d, want %d", m.input.MaxHeight, 9)

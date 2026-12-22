@@ -8,83 +8,72 @@ import (
 )
 
 // toolRenderer is the per-tool presentation contract for transcript tool
-// blocks. Each built-in tool supplies its own success glyph, header, metadata
-// and result body; unknown/plugin tools fall back to genericTool. The renderer
-// returns opaque, already-styled strings so transcript's (width, expand) block
+// blocks. header returns the kimi header contract {verb, name, target}; chip
+// returns the dim result summary shown after the argument ("120 lines",
+// "+12 -3", "3 results"); body returns the outcome preview rows. Renderers
+// return opaque, already-styled strings so transcript's (width, expand) block
 // cache stays valid without any changes to its invalidation rules.
 type toolRenderer struct {
-	icon   string // success dot; failed reuses it in error red (renderTool)
-	header func(*block) (name, target string)
-	meta   func(*transcript, *block) string
-	body   func(*transcript, *block, int) string
+	icon     string // kept for compatibility; state glyphs live in renderTool
+	keepTail bool   // paths truncate from the head, commands from the tail
+	header   func(*block) (verb, name, target string)
+	chip     func(*transcript, *block) string
+	body     func(*transcript, *block, int) string
 }
 
 var genericTool = toolRenderer{
-	icon:   toolDotGlyph,
-	header: toolHeaderParts,
-	meta:   func(t *transcript, b *block) string { return t.toolMetaLine(b) },
-	body:   genericToolBody,
+	icon:     toolDotGlyph,
+	header:   toolHeaderParts,
+	chip:     genericToolChip,
+	body:     genericToolBody,
 }
 
 var readTool = toolRenderer{
-	icon:   toolDotGlyph,
-	header: toolHeaderParts,
-	meta: func(t *transcript, b *block) string {
-		var extra []string
-		for _, key := range []string{"offset", "limit"} {
-			if v, ok := b.toolArgs[key]; ok && v != nil {
-				extra = append(extra, key+"="+fmt.Sprint(v))
-			}
-		}
-		return t.toolMetaWith(b, extra)
-	},
+	icon:     toolDotGlyph,
+	keepTail: true,
+	header:   toolHeaderParts,
+	chip:     readToolChip,
 	// File contents are long; a short head preview keeps reads scannable.
 	body: func(t *transcript, b *block, width int) string {
-		return previewToolBody(t, b, width, 4, false)
+		return previewToolBody(t, b, width, RESULT_PREVIEW_LINES, false)
 	},
 }
 
 var writeTool = toolRenderer{
-	icon:   toolDotGlyph,
-	header: toolHeaderParts,
-	meta:   diffMeta(true),
-	body:   genericToolBody,
+	icon:     toolDotGlyph,
+	keepTail: true,
+	header:   toolHeaderParts,
+	chip:     writeToolChip,
+	body:     genericToolBody,
 }
 
 var editTool = toolRenderer{
-	icon:   toolDotGlyph,
-	header: toolHeaderParts,
-	meta:   diffMeta(false),
-	body:   genericToolBody,
+	icon:     toolDotGlyph,
+	keepTail: true,
+	header:   toolHeaderParts,
+	chip:     editToolChip,
+	body:     genericToolBody,
 }
 
 var bashTool = toolRenderer{
 	icon:   toolDotGlyph,
 	header: toolHeaderParts,
-	meta:   func(t *transcript, b *block) string { return t.toolMetaLine(b) },
+	chip:   bashToolChip,
 	body:   bashToolBody,
 }
 
 var webSearchTool = toolRenderer{
 	icon:   toolDotGlyph,
 	header: toolHeaderParts,
-	meta: func(t *transcript, b *block) string {
-		return t.toolMetaWith(b, []string{fmt.Sprintf("%d results", len(webSearchHits(b.toolOutput)))})
-	},
-	body: webSearchBody,
+	chip:   webSearchToolChip,
+	body:   webSearchBody,
 }
 
 var subagentTool = toolRenderer{
 	icon:   toolDotGlyph,
 	header: toolHeaderParts,
-	meta: func(t *transcript, b *block) string {
-		var extra []string
-		if agent := toolArg(b.toolArgs, "agent"); agent != "" {
-			extra = append(extra, "agent="+agent)
-		}
-		return t.toolMetaWith(b, extra)
-	},
-	body: subagentBody,
+	chip:   subagentToolChip,
+	body:   subagentBody,
 }
 
 // toolRendererFor resolves the view for a tool name. Plugin and future tools
@@ -112,115 +101,273 @@ func toolRendererFor(name string) toolRenderer {
 // headers and grouped subrows.
 func toolGlyph(name string) string { return toolRendererFor(name).icon }
 
-// renderToolGroup renders a contiguous run of tool calls as one summary. The
-// header carries the spinner while any member is running and lists the tool
-// kinds instead of a count; ├/└ rows reuse each tool renderer's wording.
+// renderToolGroup renders a contiguous run of tool calls as one summary row in
+// the kimi grammar: "● Read 3 files, ran 2 commands · 1.4s". Balanced density
+// adds one ├/└ subrow per tool kind; expanded groups list every member row
+// with its own detail. A live tail row shows what is running now plus elapsed
+// time.
 func (t *transcript) renderToolGroup(group *toolGroup, width int) string {
-	type entry struct {
-		count   int
-		first   *block
-		pending bool
-	}
-	counts := map[string]*entry{}
-	var order []string
-	var total time.Duration
-	timed := true
-	running := false
-	for i := group.start; i <= group.end; i++ {
-		b := t.blocks[i]
-		item, ok := counts[b.toolName]
-		if !ok {
-			item = &entry{first: b}
-			counts[b.toolName] = item
-			order = append(order, b.toolName)
-		}
-		item.count++
-		if !b.toolDone {
-			item.pending = true
-			running = true
-		}
-		if b.toolTimed && b.toolDone {
-			total += b.toolDur
-		} else {
-			timed = false
-		}
-	}
+	sum := t.summarizeGroup(group)
+	expanded := t.expandedGroups[t.blocks[group.start]]
 
 	var sb strings.Builder
-	sb.WriteString("   ")
-	if running {
-		sb.WriteString(t.th.toolPending.Bold(true).Render(t.animationGlyph() + " "))
+	marker := t.th.muted.Render(STATUS_BULLET)
+	if sum.running {
+		marker = t.th.muted.Render(t.animationGlyph() + " ")
 	}
-	names := make([]string, 0, len(order))
-	for _, name := range order {
-		label := toolGlyph(name) + " " + toolDisplayName(name)
-		if counts[name].count > 1 {
-			label += fmt.Sprintf(" ×%d", counts[name].count)
-		}
-		names = append(names, label)
-	}
-	var meta []string
-	if timed && total > 0 {
-		meta = append(meta, formatToolDuration(total))
-	}
-	meta = append(meta, "ctrl+o to expand")
-	header := strings.Join(names, " · ") + " · " + strings.Join(meta, " · ")
-	wrapped := strings.Split(wrapPlain(header, max(1, width-toolContentIndent-2)), "\n")
-	sb.WriteString(t.th.muted.Render(wrapped[0]))
+	wrapped := strings.Split(wrapPlain(sum.title, max(1, width-toolContentIndent-2)), "\n")
+	sb.WriteString(marker)
+	sb.WriteString(t.th.textPrimary.Render(wrapped[0]))
 	for i := 1; i < len(wrapped); i++ {
 		sb.WriteByte('\n')
-		sb.WriteString(t.th.muted.Render(indentLines(wrapped[i], toolContentIndent+2)))
+		sb.WriteString(t.th.textPrimary.Render(MESSAGE_INDENT + wrapped[i]))
 	}
 
-	// Subrows carry the tool wording only: the header's marker already says
-	// the run is done, so a second dot per row is noise. A pending kind still
-	// gets the spinner, which is fresh information.
-	for i, name := range order {
-		leader := "├"
-		if i == len(order)-1 {
-			leader = "└"
-		}
-		label := groupSubrowLabel(counts[name].first, counts[name].count)
-		if counts[name].pending && t.animations {
-			label = t.animationGlyphFor(name) + " " + label
+	// One tree at the message indent, under the two-cell bullet.
+	rowWidth := max(1, width-toolContentIndent-2)
+	if expanded {
+		// Expanded groups list each member row with its own subject + time.
+		// Every member uses ├ so the final └ belongs to the fold hint.
+		for i := group.start; i <= group.end; i++ {
+			sb.WriteByte('\n')
+			sb.WriteString(t.th.muted.Render(MESSAGE_INDENT + "├ " + truncateFlex(t.memberRowLabel(t.blocks[i]), rowWidth, true)))
 		}
 		sb.WriteByte('\n')
-		sb.WriteString(t.th.muted.Render(indentLines(wrapPlain(leader+" "+label, max(1, width-toolContentIndent)), toolContentIndent)))
+		sb.WriteString(t.th.muted.Render(MESSAGE_INDENT + "└ Show less"))
+		return sb.String()
+	}
+
+	// Kind subrows only earn their row when the group mixes kinds; a
+	// single-kind group is already fully described by its title. A pending
+	// kind is left to the live tail, which carries its elapsed time.
+	if t.density == toolDensityBalanced {
+		var rows []*groupBucket
+		for _, bucket := range sum.buckets {
+			if sum.live != nil && bucket.pending {
+				continue
+			}
+			rows = append(rows, bucket)
+		}
+		if len(rows) > 1 {
+			for i, bucket := range rows {
+				leader := "├ "
+				if i == len(rows)-1 {
+					leader = "└ "
+				}
+				sb.WriteByte('\n')
+				sb.WriteString(t.th.muted.Render(MESSAGE_INDENT + leader + truncateFlex(bucketLabel(bucket), rowWidth, true)))
+			}
+		}
+	}
+
+	// Live tail row: what is running now plus elapsed time.
+	if sum.live != nil {
+		tail := t.memberRowLabel(sum.live)
+		if sum.live.toolTimed && !sum.live.toolStart.IsZero() {
+			tail += " · " + formatToolDuration(toolElapsed(sum.live))
+		}
+		sb.WriteByte('\n')
+		sb.WriteString(t.th.muted.Render(MESSAGE_INDENT + "└ " + truncateFlex(tail, rowWidth, false)))
 	}
 	return sb.String()
 }
 
-// groupSubrowLabel summarizes one tool kind in a group: reads collapse to a
-// file count, repeats to a ×N suffix, and a bash call keeps its command.
-func groupSubrowLabel(b *block, count int) string {
-	if b.toolName == "read" {
-		return fmt.Sprintf("Read %d files", count)
+// toolElapsed reports a pending tool's run time, or its recorded duration.
+func toolElapsed(b *block) time.Duration {
+	if b.toolDone {
+		return b.toolDur
 	}
-	name, target := toolRendererFor(b.toolName).header(b)
-	if name == "" {
-		name = toolDisplayName(b.toolName)
+	if b.toolTimed && !b.toolStart.IsZero() {
+		return time.Since(b.toolStart)
+	}
+	return 0
+}
+
+// memberRowLabel is the present-tense row for one member in an expanded group
+// or live tail: "reading kit.go · 3s".
+func (t *transcript) memberRowLabel(b *block) string {
+	kind := toolKindFor(b.toolName)
+	subject := t.toolSubject(b)
+	label := kind.present
+	if subject != "" {
+		label += " " + subject
+	} else if kind.nounSing != "" {
+		label += " " + pluralize(1, kind.nounSing, kind.nounPlural)
+	}
+	if b.toolDone && b.toolTimed && b.toolDur > 0 {
+		label += " · " + formatToolDuration(b.toolDur)
+	}
+	return truncateFlex(label, 80, false)
+}
+
+// groupSubrowLabel summarizes one tool kind in a group: present-tense verb plus
+// the subject or a count.
+func groupSubrowLabel(b *block, count int) string {
+	kind := toolKindFor(b.toolName)
+	bucket := &groupBucket{kind: kind, count: count, paths: map[string]struct{}{}}
+	if subject := toolSubjectOf(b); subject != "" {
+		bucket.paths[subject] = struct{}{}
 	}
 	if count > 1 {
-		return fmt.Sprintf("%s ×%d", name, count)
+		bucket.paths = map[string]struct{}{}
 	}
-	if target != "" {
-		return name + " " + target
+	return bucketLabel(bucket)
+}
+
+func toolSubjectOf(b *block) string {
+	_, _, target := toolHeaderParts(b)
+	return target
+}
+
+// --- result chips ---
+
+func nonEmptyLineCount(s string) int {
+	if s == "" {
+		return 0
 	}
-	return name
+	n := 0
+	for _, line := range strings.Split(strings.TrimRight(s, "\n"), "\n") {
+		if strings.TrimSpace(line) != "" {
+			n++
+		}
+	}
+	return n
+}
+
+func withDuration(chip string, b *block) string {
+	if !b.toolDone || !b.toolTimed || b.toolDur <= 0 {
+		return chip
+	}
+	dur := formatToolDuration(b.toolDur)
+	if chip == "" {
+		return dur
+	}
+	return chip + " · " + dur
+}
+
+func genericToolChip(t *transcript, b *block) string {
+	if b.toolErr {
+		return "error"
+	}
+	if !b.toolDone {
+		return ""
+	}
+	body := strings.TrimRight(b.toolOutput, "\n")
+	chip := ""
+	if body != "" {
+		chip = formatByteCount(len(body))
+	}
+	return withDuration(chip, b)
+}
+
+func readToolChip(t *transcript, b *block) string {
+	if b.toolErr {
+		return "error"
+	}
+	if !b.toolDone {
+		return ""
+	}
+	chip := ""
+	if n := nonEmptyLineCount(b.toolOutput); n > 0 {
+		chip = pluralize(n, "line", "lines")
+	}
+	return withDuration(chip, b)
+}
+
+func writeToolChip(t *transcript, b *block) string {
+	if b.toolErr {
+		return "error"
+	}
+	if !b.toolDone {
+		return ""
+	}
+	content := toolArg(b.toolArgs, "content")
+	normalized := strings.TrimSuffix(content, "\n")
+	lines := 0
+	if normalized != "" {
+		lines = strings.Count(normalized, "\n") + 1
+	}
+	return withDuration(pluralize(lines, "line", "lines"), b)
+}
+
+func editToolChip(t *transcript, b *block) string {
+	if b.toolErr {
+		return "error"
+	}
+	if !b.toolDone {
+		return ""
+	}
+	chip := ""
+	if len(b.toolDiff) > 0 {
+		added, removed := diffCounts(b.toolDiff)
+		var parts []string
+		if added > 0 {
+			parts = append(parts, fmt.Sprintf("+%d", added))
+		}
+		if removed > 0 {
+			parts = append(parts, fmt.Sprintf("-%d", removed))
+		}
+		chip = strings.Join(parts, " ")
+	}
+	return withDuration(chip, b)
+}
+
+func bashToolChip(t *transcript, b *block) string {
+	if b.toolErr {
+		return "error"
+	}
+	if !b.toolDone {
+		return ""
+	}
+	lines := nonEmptyLineCount(b.toolOutput)
+	chip := ""
+	if hidden := lines - OUTCOME_MAX_LINES; hidden > 0 {
+		chip = pluralize(hidden, "more line", "more lines")
+	}
+	return withDuration(chip, b)
+}
+
+func webSearchToolChip(t *transcript, b *block) string {
+	if b.toolErr {
+		return "error"
+	}
+	if !b.toolDone {
+		return ""
+	}
+	hits := len(webSearchHits(b.toolOutput))
+	chip := "no results"
+	if hits > 0 {
+		chip = pluralize(hits, "result", "results")
+	}
+	return withDuration(chip, b)
+}
+
+func subagentToolChip(t *transcript, b *block) string {
+	if b.toolErr {
+		return "error"
+	}
+	if !b.toolDone {
+		return ""
+	}
+	chip := ""
+	if b.toolModel != "" {
+		chip = truncateDots(b.toolModel, 32)
+	}
+	return withDuration(chip, b)
 }
 
 // genericToolBody keeps the shared contract: a proposal diff after a
 // successful edit/write, otherwise a head preview of the tool output.
 func genericToolBody(t *transcript, b *block, width int) string {
 	if len(b.toolDiff) > 0 && b.toolDone && !b.toolErr {
-		return "\n" + indentLines(t.renderDiff(b.toolDiff, width-toolContentIndent), toolContentIndent)
+		return "\n" + t.renderDiff(b.toolDiff, width-toolContentIndent)
 	}
-	return previewToolBody(t, b, width, 8, false)
+	return previewToolBody(t, b, width, RESULT_PREVIEW_LINES, false)
 }
 
-// previewToolBody renders a width-wrapped output preview. Shell results are
-// tailed (the useful line is usually last); other tools show the head. The
-// collapsed hint and ctrl+o expansion mirror the generic renderer exactly.
+// previewToolBody renders a width-wrapped outcome preview capped at limit
+// rows. Shell results are tailed (the useful line is usually last); other
+// tools show the head. A click or ctrl+o reveals the full output.
 func previewToolBody(t *transcript, b *block, width, limit int, tail bool) string {
 	body := strings.TrimRight(b.toolOutput, "\n")
 	if body == "" {
@@ -228,22 +375,31 @@ func previewToolBody(t *transcript, b *block, width, limit int, tail bool) strin
 	}
 	body = wrapPlain(body, max(1, width-toolContentIndent))
 	lines := strings.Split(body, "\n")
+	open := t.expanded || b.toolOpen
 
 	var shown []string
 	hint := ""
 	switch {
-	case !t.expanded && len(lines) > limit:
+	case !open && len(lines) > limit:
 		hidden := len(lines) - limit
+		noun := "lines"
+		if hidden == 1 {
+			noun = "line"
+		}
 		if tail {
 			shown = lines[len(lines)-limit:]
-			hint = fmt.Sprintf("… (%d earlier lines, ctrl+o to expand)", hidden)
+			hint = fmt.Sprintf("… (%d earlier %s, ctrl+o to expand)", hidden, noun)
 		} else {
 			shown = lines[:limit]
-			hint = fmt.Sprintf("… (%d more lines, ctrl+o to expand)", hidden)
+			hint = fmt.Sprintf("… (%d more %s, ctrl+o to expand)", hidden, noun)
 		}
-	case t.expanded && len(lines) > limit:
+	case open && len(lines) > limit:
 		shown = lines
-		hint = "(ctrl+o to collapse)"
+		if t.expanded {
+			hint = "(ctrl+o to collapse)"
+		} else {
+			hint = "(click to collapse)"
+		}
 	default:
 		shown = lines
 	}
@@ -275,32 +431,7 @@ func bashToolBody(t *transcript, b *block, width int) string {
 			}
 		}
 	}
-	return previewToolBody(t, &view, width, 8, true)
-}
-
-// diffMeta adds change counts to the shared metadata row. Writes are new-file
-// previews; edits also surface the number of requested replacements.
-func diffMeta(newFile bool) func(*transcript, *block) string {
-	return func(t *transcript, b *block) string {
-		var extra []string
-		if !newFile {
-			if edits, ok := b.toolArgs["edits"].([]any); ok && len(edits) > 0 {
-				extra = append(extra, fmt.Sprintf("%d edits", len(edits)))
-			}
-		}
-		if b.toolDone && !b.toolErr && len(b.toolDiff) > 0 {
-			added, removed := diffCounts(b.toolDiff)
-			switch {
-			case added > 0 && removed > 0:
-				extra = append(extra, fmt.Sprintf("+%d -%d", added, removed))
-			case added > 0:
-				extra = append(extra, fmt.Sprintf("+%d", added))
-			case removed > 0:
-				extra = append(extra, fmt.Sprintf("-%d", removed))
-			}
-		}
-		return t.toolMetaWith(b, extra)
-	}
+	return previewToolBody(t, &view, width, RESULT_PREVIEW_LINES, true)
 }
 
 func diffCounts(lines []diffLine) (added, removed int) {
@@ -358,10 +489,11 @@ func webSearchBody(t *transcript, b *block, width int) string {
 	const previewHits = 4
 	shown := hits
 	hint := ""
-	if !t.expanded && len(hits) > previewHits {
+	open := t.expanded || b.toolOpen
+	if !open && len(hits) > previewHits {
 		shown = hits[:previewHits]
 		hint = fmt.Sprintf("… (%d more results, ctrl+o to expand)", len(hits)-previewHits)
-	} else if t.expanded && len(hits) > previewHits {
+	} else if open && len(hits) > previewHits {
 		hint = "(ctrl+o to collapse)"
 	}
 
@@ -400,5 +532,5 @@ func subagentBody(t *transcript, b *block, width int) string {
 			}
 		}
 	}
-	return previewToolBody(t, b, width, 8, false)
+	return previewToolBody(t, b, width, RESULT_PREVIEW_LINES, false)
 }

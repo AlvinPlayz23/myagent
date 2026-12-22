@@ -18,9 +18,9 @@ import (
 const (
 	toastTopInset   = 1
 	toastRightInset = 2
-	toastMaxWidth   = 60
+	toastMaxWidth   = 44
 	// toastPadX is the body padding inside the left ┃ rail.
-	toastPadX = 2
+	toastPadX = 1
 	// toastRailW is the single variant-tinted accent rail on the left edge.
 	// The card idiom elsewhere uses a left-only heavy border, so the toast does
 	// too; the right edge is the raised surface itself.
@@ -296,7 +296,7 @@ func (t *ToastHost) Layout(r Rect) {
 		X: r.X + bandW - toastRightInset - w,
 		Y: r.Y + toastTopInset,
 		W: w,
-		H: len(rows) + 2,
+		H: len(rows),
 	})
 }
 
@@ -478,10 +478,11 @@ func (t *ToastHost) actionFits(surfaceW int) bool {
 	return label != "" && ansi.StringWidth(label) <= t.textWidth(surfaceW)
 }
 
-// Render paints the raised surface, the variant-tinted left rail, the glyph +
-// title/message/counter rows, and the right-aligned "› action" row.
+// Render paints the compact raised strip: the variant-tinted left rail, the
+// glyph + message/counter rows, and the right-aligned "› action" row. There
+// are no blank padding rows above or below the content.
 func (t *ToastHost) Render(w, h int) string {
-	if !t.Visible || t.current == nil || w < toastMinWidth || h < 3 {
+	if !t.Visible || t.current == nil || w < toastMinWidth || h < 1 {
 		return ""
 	}
 	return t.cache.Render(w, h, t.Rev(), func() string {
@@ -504,7 +505,7 @@ func (t *ToastHost) Render(w, h int) string {
 		tw := t.textWidth(w)
 		hasGlyph := len(rows) > 0 && rows[0].text != "" && rows[0].kind != toastRowAction
 		if hasGlyph {
-			drawStyled(cv, x, 1, toastGlyphW, toastGlyph(t.current.Variant), glyphStyle)
+			drawStyled(cv, x, 0, toastGlyphW, toastGlyph(t.current.Variant), glyphStyle)
 		}
 
 		for i, row := range rows {
@@ -518,7 +519,7 @@ func (t *ToastHost) Render(w, h int) string {
 					style = lipgloss.NewStyle().Bold(true).
 						Foreground(th.Text.Action.Primary.Color())
 				}
-				drawStyled(cv, x+tw-aw, 1+i, aw, row.text, style)
+				drawStyled(cv, x+tw-aw, i, aw, row.text, style)
 				continue
 			}
 			var style lipgloss.Style
@@ -535,7 +536,7 @@ func (t *ToastHost) Render(w, h int) string {
 				tx = x + toastGlyphW + 1
 				avail = max(1, tw-toastGlyphW-1)
 			}
-			drawStyled(cv, tx, 1+i, avail, row.text, style)
+			drawStyled(cv, tx, i, avail, row.text, style)
 		}
 		return padCanvas(cv, w, h)
 	})

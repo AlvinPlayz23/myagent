@@ -152,8 +152,8 @@ func TestSidebarStatsAndAlert(t *testing.T) {
 	}
 	plain := ansi.Strip(s.Render(24, 6))
 	lines := strings.Split(plain, "\n")
-	if !strings.Contains(lines[0], "│") || !strings.Contains(lines[0], "Usage") {
-		t.Fatalf("header = %q, want rail edge + title", lines[0])
+	if !strings.Contains(lines[0], "Usage") || strings.Contains(lines[0], "│") {
+		t.Fatalf("header = %q, want flat title without a rail edge", lines[0])
 	}
 	if !strings.Contains(lines[1], "model") || !strings.HasSuffix(strings.TrimRight(lines[1], " "), "muse") {
 		t.Fatalf("model row = %q", lines[1])
@@ -224,21 +224,24 @@ func TestComposerFooterStateAndLoadingWave(t *testing.T) {
 	if f.Any() {
 		t.Fatal("empty footer should not claim a row")
 	}
-	f.Layout(Rect{W: 40, H: 1})
-	if got := f.Render(40, 1); strings.TrimSpace(ansi.Strip(got)) != "" {
+	f.Layout(Rect{W: 40, H: FooterHeight})
+	if got := f.Render(40, FooterHeight); strings.TrimSpace(ansi.Strip(got)) != "" {
 		t.Fatalf("empty footer painted %q", got)
 	}
 
-	f.SetState(true, "~/src/myagent", "main.go", true, "")
+	f.SetState(true, "~/src/myagent", "main.go", true, "Working for 3s")
 	if !f.Any() {
-		t.Fatal("busy footer should claim a row")
+		t.Fatal("busy footer should claim rows")
 	}
-	plain := ansi.Strip(f.Render(40, 1))
+	plain := ansi.Strip(f.Render(40, FooterHeight))
 	if !strings.Contains(plain, LoadingWaveGlyph) {
 		t.Fatalf("footer = %q, want loading comet", plain)
 	}
 	if !strings.Contains(plain, "~/src/myagent") || !strings.Contains(plain, "main.go") {
 		t.Fatalf("footer = %q, want cwd and file chip", plain)
+	}
+	if !strings.Contains(plain, "Working for 3s") {
+		t.Fatalf("footer = %q, want activity label on line 2", plain)
 	}
 
 	if !f.Advance(LoadingWaveInterval) {
@@ -251,15 +254,15 @@ func TestComposerFooterStateAndLoadingWave(t *testing.T) {
 	if f.Advance(LoadingWaveInterval) {
 		t.Fatal("disabled loading wave still advanced")
 	}
-	if got := ansi.Strip(f.Render(40, 1)); !strings.Contains(got, OneCellStillGlyph) {
+	if got := ansi.Strip(f.Render(40, FooterHeight)); !strings.Contains(got, OneCellStillGlyph) {
 		t.Fatalf("still footer = %q, want the ▪ fallback", got)
 	}
 
 	f.SetState(false, "", "", false, "ctrl+j newline")
 	if !f.Any() {
-		t.Fatal("hint footer should claim a row")
+		t.Fatal("hint footer should claim rows")
 	}
-	if got := ansi.Strip(f.Render(40, 1)); !strings.Contains(got, "ctrl+j newline") {
+	if got := ansi.Strip(f.Render(40, FooterHeight)); !strings.Contains(got, "ctrl+j newline") {
 		t.Fatalf("hint footer = %q, want hint text", got)
 	}
 

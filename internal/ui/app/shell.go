@@ -239,6 +239,10 @@ func (s *Shell) Mouse(ev tea.MouseMsg) bool {
 	if ev == nil {
 		return false
 	}
+	if _, wheel := kit.WheelDelta(ev); wheel && s.composerDragging {
+		// A wheel turn ends a drag that never saw its release.
+		s.composerDragging = false
+	}
 	if s.composerDragging {
 		switch msg := ev.(type) {
 		case tea.MouseMotionMsg:
@@ -460,7 +464,11 @@ func (s *Shell) syncChrome(elapsed time.Duration) {
 	s.sidebar.SetStats(title, mapStats(rows))
 	s.todo.SetItems(mapTodos(s.host.KitTodos()))
 	f := s.host.KitFooter()
-	s.footer.SetState(f.Busy, f.Cwd, f.File, f.FilePending, f.Hint)
+	s.footer.SetFooter(kit.ComposerFooter{
+		Busy: f.Busy, Model: f.Model, Effort: f.Effort, Profile: f.Profile,
+		Cwd: f.Cwd, Git: f.Git, Context: f.Context, Hint: f.Hint, Tip: f.Tip,
+		File: f.File, FilePending: f.FilePending, Loader: kit.ParseLoaderStyle(f.Loader),
+	})
 	if s.footer.Advance(elapsed) && s.haveState {
 		s.base.MarkDirty()
 	}
@@ -576,7 +584,12 @@ func (m shellMetrics) contentWidth(welcome bool) int {
 	return max(0, m.mainW-2*m.inset()-1)
 }
 
-func (m shellMetrics) inset() int { return min(2, m.mainW/20) }
+func (m shellMetrics) inset() int {
+	if m.mainW < 2 {
+		return 0
+	}
+	return tui.CHROME_GUTTER
+}
 
 func (m shellMetrics) promptWidth(welcome bool) int {
 	w := max(0, m.mainW-2*m.inset())
@@ -604,7 +617,7 @@ func (s *Shell) measure(w, h int) shellMetrics {
 	m.mainW = max(0, w-m.sidebarW)
 	m.bodyH = max(0, h-m.tabsH)
 	if s.footer.Any() {
-		m.footerH = 1
+		m.footerH = kit.FooterHeight
 	}
 	m.dockH = min(s.dock.Height(), max(0, m.bodyH-m.composerH-m.composerGapH-m.footerH))
 	m.todoH = min(s.todo.Height(), max(0, m.bodyH-m.composerH-m.composerGapH-m.footerH-m.dockH))
@@ -628,14 +641,9 @@ func (s *Shell) measure(w, h int) shellMetrics {
 	if welcome {
 		menuRows = 0
 	}
+	// The transcript band fills every row above the composer, so the composer
+	// stays pinned to the bottom on the welcome screen too.
 	m.transcriptH = max(0, m.bodyH-m.todoH-m.jumpH-menuRows-m.dockH-m.composerGapH-m.composerH-m.footerH)
-	if welcome {
-		if host, ok := s.host.(interface{ KitWelcomeHeight(int) int }); ok {
-			m.transcriptH = clamp(host.KitWelcomeHeight(m.transcriptH), 0, m.transcriptH)
-		} else {
-			m.transcriptH = min(8, m.transcriptH)
-		}
-	}
 	return m
 }
 
@@ -664,16 +672,9 @@ func (s *Shell) Layout(r kit.Rect) {
 	y := body.Y
 	if welcome {
 		x = body.X + (body.W-width)/2
-		// The menu overlays the welcome art, so the group ignores its rows and
-		// the composer stays put when the menu opens.
-		slack := max(0, body.H-m.footerH-m.transcriptH-m.dockH-m.composerGapH-m.composerH)
-		if s.hostComposerPlace() == "bottom" {
-			// A pinned composer sits above the status line, so the whole group
-			// collects the leftover rows above it instead of splitting them.
-			y += slack
-		} else {
-			y += slack / 2
-		}
+		// The composer is pinned to the bottom on every screen; the welcome
+		// band above it takes the remaining rows.
+		y += max(0, body.H-m.footerH-m.transcriptH-m.dockH-m.composerGapH-m.composerH)
 	}
 	s.scroll.Layout(kit.Rect{X: x, Y: y, W: width, H: m.transcriptH})
 	// Keep the separating row outside the scroll viewport so a trailing user
@@ -760,12 +761,19 @@ func (s *Shell) rebuildContent(welcome bool, contentW, transcriptH int) {
 				items = append(items, kit.ScrollItem{W: newSpacer(), H: 1})
 			}
 			var w kit.Widget = newBlock(s, s.host, run, i)
-			if kind, ok := run.(tui.KitBlockKind); ok && kind.KitKind() == "tool" {
-				w = kit.NewHoverable(kit.HoverableOpts{
-					ID:      "kit.hover." + itoa(i),
-					Child:   w,
-					Surface: kit.DefaultTheme().Background.Raised.High,
-				})
+			if kind, ok := run.(tui.KitBlockKind); ok {
+				switch kind.KitKind() {
+				case "tool", "thinking":
+					// Transcript hover is the kimi pointer-alpha overlay: only the
+					// header row is tinted, never the body or the sidebar/dock/picker
+					// chrome, which keep their own hover treatment.
+					w = kit.NewHoverable(kit.HoverableOpts{
+						ID:          "kit.hover." + itoa(i),
+						Child:       w,
+						Surface:     kit.PointerBackgroundToken(kit.PointerHover),
+						SurfaceRows: 1,
+					})
+				}
 			}
 			items = append(items, kit.ScrollItem{W: w, H: 0})
 		}

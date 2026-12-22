@@ -1,5 +1,3 @@
-┃
-┃  ✓ Saved
-┃    3 files written to the workspace
-┃                              › undo
-┃
+┃ ✓ Saved
+┃   3 files written to the workspace
+┃                             › undo

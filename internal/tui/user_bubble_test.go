@@ -55,19 +55,24 @@ func TestLongMessagesCapBubbleWidth(t *testing.T) {
 	}
 }
 
-func TestNarrowTerminalKeepsClassicCard(t *testing.T) {
+func TestNarrowTerminalUsesFlatLine(t *testing.T) {
 	out := renderUserBlock(t, userAlignRight, 80, "hello chat")
 	line := strings.Split(out, "\n")[0]
-	if !strings.Contains(line, "┃ hello chat") {
-		t.Fatalf("narrow terminal lost the left card: %q", line)
+	if !strings.HasPrefix(line, "❯ hello chat") {
+		t.Fatalf("narrow terminal did not use the flat user line: %q", line)
 	}
 }
 
-func TestLeftSettingKeepsClassicCardWhenWide(t *testing.T) {
-	out := renderUserBlock(t, userAlignLeft, 120, "hello chat")
+func TestLineSettingUsesFlatLineWhenWide(t *testing.T) {
+	out := renderUserBlock(t, userAlignLine, 120, "hello chat")
 	line := strings.Split(out, "\n")[0]
-	if !strings.Contains(line, "┃ hello chat") {
-		t.Fatalf("left setting lost the classic card: %q", line)
+	if !strings.HasPrefix(line, "❯ hello chat") {
+		t.Fatalf("line setting did not use the flat user line: %q", line)
+	}
+	out = renderUserBlock(t, userAlignLeft, 120, "hello chat")
+	line = strings.Split(out, "\n")[0]
+	if !strings.HasPrefix(line, "❯ hello chat") {
+		t.Fatalf("legacy left setting did not normalize to the flat line: %q", line)
 	}
 }
 
@@ -92,13 +97,15 @@ func TestRightBubbleSurfaceIsShaded(t *testing.T) {
 }
 
 func TestNormalizeUserAlign(t *testing.T) {
-	for _, value := range []string{"", "nonsense", "RIGHT"} {
+	for _, value := range []string{"", "nonsense", "left"} {
+		if got := normalizeUserAlign(value); got != userAlignLine {
+			t.Errorf("normalizeUserAlign(%q) = %q, want line", value, got)
+		}
+	}
+	for _, value := range []string{"right", "RIGHT", "bubble"} {
 		if got := normalizeUserAlign(value); got != userAlignRight {
 			t.Errorf("normalizeUserAlign(%q) = %q, want right", value, got)
 		}
-	}
-	if got := normalizeUserAlign("left"); got != userAlignLeft {
-		t.Errorf("normalizeUserAlign(left) = %q", got)
 	}
 }
 
@@ -120,16 +127,16 @@ func TestUserAlignCustomizeAppliesAndPersists(t *testing.T) {
 	m.customize.sel = group
 	m.confirmCustomize()
 	if got := m.currentCustomizeChoice(group); got != 0 {
-		t.Fatalf("current user align choice = %d, want Right (0)", got)
+		t.Fatalf("current user align choice = %d, want Line (0)", got)
 	}
 	m.customize.move(1)
 	m.confirmCustomize()
-	if m.userAlign != userAlignLeft || saved != userAlignLeft || m.transcript.userAlign != userAlignLeft {
-		t.Fatalf("left not applied: model=%q saved=%q transcript=%q", m.userAlign, saved, m.transcript.userAlign)
+	if m.userAlign != userAlignRight || saved != userAlignRight || m.transcript.userAlign != userAlignRight {
+		t.Fatalf("chat bubble not applied: model=%q saved=%q transcript=%q", m.userAlign, saved, m.transcript.userAlign)
 	}
 }
 
-func TestUserAlignConfigDefaultsRightAndPersistsLeft(t *testing.T) {
+func TestUserAlignConfigDefaultsLineAndPersistsBubble(t *testing.T) {
 	t.Setenv("MYAGENT_DIR", t.TempDir())
 	snapshot := &config.Config{DefaultModel: "openai/model"}
 	if err := config.Save(snapshot); err != nil {
@@ -137,17 +144,17 @@ func TestUserAlignConfigDefaultsRightAndPersistsLeft(t *testing.T) {
 	}
 	m := &model{}
 	m.configurePersistedSettings(snapshot)
-	if m.userAlign != userAlignRight {
-		t.Fatalf("default user align = %q, want right", m.userAlign)
+	if m.userAlign != userAlignLine {
+		t.Fatalf("default user align = %q, want line", m.userAlign)
 	}
-	if err := m.saveUserAlign(userAlignLeft); err != nil {
+	if err := m.saveUserAlign(userAlignRight); err != nil {
 		t.Fatal(err)
 	}
 	got, err := config.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.UserAlign != "left" || got.DefaultModel != "openai/model" {
+	if got.UserAlign != "right" || got.DefaultModel != "openai/model" {
 		t.Fatalf("config after save = %+v", got)
 	}
 }

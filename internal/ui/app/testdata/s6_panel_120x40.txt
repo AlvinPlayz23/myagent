@@ -1,21 +1,19 @@
-  block line a
-  block line b
+ block line a
+ block line b
 
-  block line a
-  block line b
+ block line a
+ block line b
 
-  block line a
-  block line b
+ block line a
+ block line b
 
-  block line a
-  block line b
-                                 Reasoning effort                                   esc
-
-                                                 Medium
-                                  ─│───────────────┃────────────────│───────────────│─
-
-
-
+ block line a
+ block line b                 ╭──────────────────────────────────────────────────────────╮
+                              │  Reasoning effort                                   esc  │
+                              │                                                          │
+                              │                  Medium                                  │
+                              │   ─│───────────────┃────────────────│───────────────│─   │
+                              ╰──────────────────────────────────────────────────────────╯
 
 
 
@@ -36,5 +34,7 @@
 
 
 
-  > draft prompt
-    enter to send
+
+
+ > draft prompt
+   enter to send

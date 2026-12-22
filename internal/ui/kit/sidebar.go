@@ -88,12 +88,12 @@ func (s *Sidebar) Render(w, h int) string {
 	return s.cache.Render(w, h, subtreeRev(s), func() string {
 		th := DefaultTheme()
 		cv := lipgloss.NewCanvas(w, h)
-		for y := 0; y < h; y++ {
-			putGlyph(cv, 0, y, "│", th.Border.Base.Color())
-		}
+		// Flat rows: no rail glyph, one cell of inset, bold title, dim label
+		// on the left and the value flush right.
+		const pad = 1
 		y := 0
 		if s.Title != "" && y < h {
-			drawStyled(cv, 2, y, max(0, w-3), s.Title,
+			drawStyled(cv, pad, y, max(0, w-2*pad), s.Title,
 				lipgloss.NewStyle().Bold(true).Foreground(th.Text.Strong.Color()))
 			y++
 		}
@@ -103,21 +103,21 @@ func (s *Sidebar) Render(w, h int) string {
 			}
 			labelW := ansi.StringWidth(row.Label)
 			valueW := ansi.StringWidth(row.Value)
-			if valueW > 0 && labelW+valueW+3 <= w {
-				drawStyled(cv, 2, y, labelW, row.Label,
+			if valueW > 0 && labelW+valueW+2+2*pad <= w {
+				drawStyled(cv, pad, y, labelW, row.Label,
 					lipgloss.NewStyle().Foreground(th.Text.Muted.Color()))
 				fg := th.Text.Base.Color()
 				if row.Alert {
 					fg = th.Text.Feedback.Error.Base.Color()
 				}
-				drawStyled(cv, w-valueW-1, y, valueW, row.Value,
+				drawStyled(cv, w-valueW-pad, y, valueW, row.Value,
 					lipgloss.NewStyle().Foreground(fg))
 			} else {
 				line := row.Label
 				if row.Value != "" {
 					line += " " + row.Value
 				}
-				drawStyled(cv, 2, y, max(0, w-3), line,
+				drawStyled(cv, pad, y, max(0, w-2*pad), line,
 					lipgloss.NewStyle().Foreground(th.Text.Muted.Color()))
 			}
 			y++

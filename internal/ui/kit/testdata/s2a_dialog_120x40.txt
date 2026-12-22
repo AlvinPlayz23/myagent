@@ -8,21 +8,21 @@
  ┃
  ┃
  ┃
- ┃
- ┃                               Select a model
- ┃
- ┃                               search models
- ┃
- ┃                               Anthropic
- ┃                               ● Claude Opus                                   ctrl+1
- ┃                                 Claude Sonnet                                 ctrl+2
- ┃
- ┃                               OpenAI
- ┃                                 GPT-5
- ┃                               …
- ┃
- ┃                                cancel esc                             confirm enter
- ┃
+ ┃                            ╭──────────────────────────────────────────────────────────╮
+ ┃                            │  Select a model                                          │
+ ┃                            │                                                          │
+ ┃                            │  search models                                           │
+ ┃                            │                                                          │
+ ┃                            │  Anthropic                                               │
+ ┃                            │  ❯ Claude Opus                                   ctrl+1  │
+ ┃                            │    Claude Sonnet                                 ctrl+2  │
+ ┃                            │                                                          │
+ ┃                            │  OpenAI                                                  │
+ ┃                            │    GPT-5                                                 │
+ ┃                            │  …                                                       │
+ ┃                            │                                                          │
+ ┃                            │   cancel esc                             confirm enter   │
+ ┃                            ╰──────────────────────────────────────────────────────────╯
  ┃
  ┃
  ┃

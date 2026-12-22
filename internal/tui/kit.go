@@ -6,8 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -80,14 +82,36 @@ type KitTodo struct {
 	Status KitTodoStatus
 }
 
-// KitFooter is the composer status row state (§3.0.D: left spinner/cwd, right
-// file-context chip).
+// KitFooter is the two-line status footer state: line 1 carries model,
+// effort, profile, cwd, git and the rotating tip; line 2 carries the activity
+// or transient hint and the context usage string.
 type KitFooter struct {
 	Busy        bool
+	Model       string
+	Effort      string
+	Profile     string
 	Cwd         string
+	Git         string
+	Context     string
+	Hint        string
+	Tip         string
 	File        string
 	FilePending bool
-	Hint        string
+	// Loader names the busy animation style: "spinner", "shimmer" or "wave".
+	Loader string
+}
+
+// footerTips are the rotating line-1 tips, shown muted on the right.
+var footerTips = []string{
+	"/help: show commands",
+	"shift+enter: newline",
+	"ctrl+o: expand or fold tool output",
+	"ctrl+p: command menu",
+	"@: mention files",
+	"/model: switch model",
+	"/theme: switch the UI theme",
+	"/resume: browse earlier sessions",
+	"/compact: compress context when it gets long",
 }
 
 // KitNoticeSeverity selects the toast tint for a status line.
@@ -304,11 +328,9 @@ func (m *model) KitWelcomeRev() int {
 	return 0
 }
 
-// KitWelcomeHeight preserves full-height alternate startup styles.
+// KitWelcomeHeight keeps the welcome band full height so the composer stays
+// pinned to the bottom under the startup art.
 func (m *model) KitWelcomeHeight(available int) int {
-	if m.welcomeStyle == welcomeDefault {
-		return min(8, max(0, available))
-	}
 	return max(0, available)
 }
 
@@ -405,6 +427,16 @@ func (r *kitGroupRun) Rev() int                { return r.t.rev }
 // KitKind marks a grouped tool run as tools for the hover treatment.
 func (r *kitGroupRun) KitKind() string { return "tool" }
 
+// KitClick toggles a group's member expansion from a click anywhere on it,
+// including the "Show less" hint row.
+func (r *kitGroupRun) KitClick(row, col int) bool {
+	if col < 0 {
+		return false
+	}
+	r.t.toggleGroup(r.group)
+	return true
+}
+
 // KitComposer renders the existing textarea chrome at the shell width.
 func (m *model) KitComposer(width int) string { return m.renderComposerAt(width) }
 
@@ -416,12 +448,28 @@ func (m *model) KitSetComposerWidth(width int) {
 		padding = 1
 	}
 	inner := width
-	if m.promptStyle != promptRuled {
+	switch m.promptStyle {
+	case promptRuled:
+		// The prompt glyph already reserves the left gutter.
+	case promptBoxed:
+		// Boxed frame copies kimi-code's paddingX: 4 on each side.
+		inner = width - 8
+	default:
 		inner -= 1 + 2*padding
 	}
 	if m.input.Width() != max(1, inner) {
 		m.input.SetWidth(max(1, inner))
 	}
+}
+
+// KitComposerFocus records whether the kit shell's composer has keyboard focus
+// so the boxed frame can brighten its border.
+func (m *model) KitComposerFocus(focused bool) {
+	if m.composerFocused == focused {
+		return
+	}
+	m.composerFocused = focused
+	m.kitComposerRev++
 }
 
 // KitComposerHeight is the current composer block height.
@@ -505,12 +553,30 @@ func (m *model) KitSidebar() (string, []KitStat) {
 // widget and shell wiring are covered by tests and light up when one lands.
 func (m *model) KitTodos() []KitTodo { return nil }
 
-// KitFooter reports the composer status row: busy state, cwd, and the active
-// file-context chip (the mention being picked, else the first mention).
+// KitFooter reports the two-line status footer: busy state, model and effort,
+// profile, cwd, git branch, context usage, hint/activity text, rotating tip,
+// and the active file-context chip (the mention being picked, else the first
+// mention).
 func (m *model) KitFooter() KitFooter {
-	f := KitFooter{Busy: m.working, Cwd: m.cwd, Hint: "ctrl+p commands · $ skills"}
-	if m.KitShowWelcome() {
-		f.Cwd = ""
+	tip := ""
+	if len(footerTips) > 0 {
+		tip = footerTips[m.tipIdx%len(footerTips)]
+	}
+	f := KitFooter{
+		Busy:    m.working,
+		Model:   m.modelID,
+		Effort:  m.effortLabel(),
+		Profile: m.activeProfile,
+		Context: m.contextStatus(),
+		Hint:    m.footerHint(),
+		Tip:     tip,
+		Loader:  string(normalizeLoaderStyle(string(m.loader))),
+	}
+	if !m.KitShowWelcome() {
+		f.Cwd = shortenFooterCwd(collapseHome(m.cwd))
+		if branch := welcomeGitBranch(m.cwd); branch != "" {
+			f.Git = "git:(" + branch + ")"
+		}
 	}
 	if m.files.active {
 		if path, ok := m.files.selected(); ok {
@@ -528,6 +594,56 @@ func (m *model) KitFooter() KitFooter {
 		}
 	}
 	return f
+}
+
+// footerHint is the line-2 left text: the live activity label while working,
+// the last worked summary after a completed turn, else the transient status,
+// hover link hint, scroll hint, or the default key hint.
+func (m *model) footerHint() string {
+	if m.working {
+		label := "Working for " + formatToolDuration(time.Since(m.startedAt))
+		if s := strings.TrimSpace(m.statusMsg); s != "" {
+			label += " · " + s
+		}
+		return label
+	}
+	if s := strings.TrimSpace(m.statusMsg); s != "" {
+		return s
+	}
+	if m.hoverHint != "" {
+		return m.hoverHint
+	}
+	if !m.lastDoneAt.IsZero() {
+		return "Worked for " + formatToolDuration(m.lastElapsed) + " · done " + m.lastDoneAt.Format("3:04 PM")
+	}
+	if m.ready && !m.KitShowWelcome() && !m.viewport.AtBottom() {
+		return "↑ scrolled up · ctrl+g for latest"
+	}
+	return "ctrl+p commands · $ skills"
+}
+
+// contextStatus renders the kimi-style context usage string for the footer:
+// "context: 42% (84.1K/200K)". Empty when the window or occupancy is unknown.
+func (m *model) contextStatus() string {
+	window := m.contextWindow()
+	if window <= 0 || m.lastInput <= 0 {
+		return ""
+	}
+	pct := min(100, m.lastInput*100/window)
+	return fmt.Sprintf("context: %d%% (%s/%s)", pct, compact(m.lastInput), compact(window))
+}
+
+// shortenFooterCwd keeps the last three path segments of a long cwd.
+func shortenFooterCwd(path string) string {
+	if path == "" {
+		return ""
+	}
+	sep := string(filepath.Separator)
+	parts := strings.Split(path, sep)
+	if len(parts) <= 4 {
+		return path
+	}
+	return "…" + sep + strings.Join(parts[len(parts)-3:], sep)
 }
 
 // KitNotice promotes the current status line to a toast. Severity is inferred
@@ -740,6 +856,9 @@ func (m *model) renderComposerAt(width int) string {
 	if width <= 0 {
 		return ""
 	}
+	if m.promptStyle == promptBoxed {
+		return m.renderBoxedComposer(width)
+	}
 	if m.promptStyle != promptRuled {
 		t := m.th.tokens
 		padding := 2
@@ -777,6 +896,115 @@ func (m *model) renderComposerAt(width int) string {
 
 	rule := m.th.composerRule.Render(strings.Repeat("─", max(1, width)))
 	return m.paintComposerSelection(rule+"\n"+m.input.View()+"\n"+rule, width)
+}
+
+// renderBoxedComposer draws the kimi-code composer: a rounded border on the
+// top, bottom, and both sides of every content row, with the prompt symbol
+// injected into the first content row at columns 2-3 (col 0 is the border,
+// col 1 a one-cell gap). It copies kimi-code's paddingX: 4 on each side, so
+// the text wraps at width-8. In bash mode (input starts with "!") the prompt
+// symbol is "!", the border turns violet, and the top border carries the
+// " ! shell mode " label when it fits. Focus brightens the border.
+func (m *model) renderBoxedComposer(width int) string {
+	w := max(1, width)
+	value := m.input.Value()
+	bash := strings.HasPrefix(value, "!")
+
+	borderColor := m.th.tokens.Border.Base.Color()
+	if m.composerFocused {
+		borderColor = m.th.tokens.Border.Base.Focused()
+	}
+	if bash {
+		borderColor = m.th.tokens.Text.ShellMode.Color()
+	}
+	border := lipgloss.NewStyle().Foreground(borderColor)
+
+	dashN := max(0, w-2)
+	const shellLabel = " ! shell mode "
+	top := ""
+	if bash && ansi.StringWidth(shellLabel) <= dashN {
+		top = border.Render("╭") + m.th.shellMode.Render(shellLabel) +
+			border.Render(strings.Repeat("─", dashN-ansi.StringWidth(shellLabel))+"╮")
+	} else {
+		top = border.Render("╭" + strings.Repeat("─", dashN) + "╮")
+	}
+	bottom := border.Render("╰" + strings.Repeat("─", dashN) + "╯")
+
+	// paddingX: 4 on both sides; the side borders replace the outer cells.
+	textW := max(1, w-8)
+	viewLines := strings.Split(m.input.View(), "\n")
+	lines := make([]string, 0, len(viewLines)+2)
+	lines = append(lines, top)
+	for i, line := range viewLines {
+		if bash && i == 0 {
+			line = stripLeadingBang(line)
+		}
+		line = ansi.Truncate(line, textW, "")
+		if pad := textW - ansi.StringWidth(ansi.Strip(line)); pad > 0 {
+			line += strings.Repeat(" ", pad)
+		}
+		var interior string
+		if i == 0 {
+			sym := ">"
+			symPaint := m.th.textPrimary
+			if bash {
+				sym = "!"
+				symPaint = m.th.shellMode
+			}
+			// Visible: │ > text ... │ (border, space, symbol, space).
+			interior = " " + symPaint.Render(sym) + " " + line + "   "
+		} else {
+			// Continuation rows keep the four-cell gutter inside the border.
+			interior = "   " + line + "   "
+		}
+		lines = append(lines, border.Render("│")+interior+border.Render("│"))
+	}
+	lines = append(lines, bottom)
+
+	// Pin every row to the exact block width, even at tiny widths.
+	for i, line := range lines {
+		line = ansi.Truncate(line, w, "")
+		if pad := w - ansi.StringWidth(ansi.Strip(line)); pad > 0 {
+			line += strings.Repeat(" ", pad)
+		}
+		lines[i] = line
+	}
+	return m.paintComposerSelection(strings.Join(lines, "\n"), width)
+}
+
+// stripLeadingBang removes the first "!" rune from a styled line, skipping
+// ANSI escape sequences, so bash mode does not paint the bang twice.
+func stripLeadingBang(line string) string {
+	var b strings.Builder
+	removed := false
+	for i := 0; i < len(line); {
+		if line[i] == 0x1b {
+			j := i + 1
+			if j < len(line) && line[j] == '[' {
+				j++
+				for j < len(line) && !(line[j] >= 0x40 && line[j] <= 0x7e) {
+					j++
+				}
+				if j < len(line) {
+					j++
+				}
+			} else if j < len(line) {
+				j++
+			}
+			b.WriteString(line[i:j])
+			i = j
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(line[i:])
+		if !removed && r == '!' {
+			removed = true
+			i += size
+			continue
+		}
+		b.WriteString(line[i : i+size])
+		i += size
+	}
+	return b.String()
 }
 
 // strippedLines is used by kit tests that need the plain content height.

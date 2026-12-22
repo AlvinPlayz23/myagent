@@ -554,7 +554,8 @@ func (l *DialogLayout) SetTitle(title string) {
 	l.MarkDirty()
 }
 
-// padding is the dialog interior: 1-row top/bottom, 3-cell sides (§3.0.D).
+// padding is the dialog interior: 1-row top/bottom inside the rounded border
+// and the short gutter on each side (§3.0.D).
 func (l *DialogLayout) padding() Insets {
 	return InsetsTRBL(1, dialogSideInset, 1, dialogSideInset)
 }
@@ -658,6 +659,22 @@ func (l *DialogLayout) Render(w, h int) string {
 		}
 		if l.Footer != nil && WidgetVisible(l.Footer) {
 			drawWidget(cv, l.Footer, l.footerRect, origin)
+		}
+		// Rounded border in the focused border colour around the whole dialog.
+		if w >= 2 && h >= 2 {
+			bc := th.Border.Base.Focused()
+			putGlyph(cv, 0, 0, "╭", bc)
+			putGlyph(cv, w-1, 0, "╮", bc)
+			putGlyph(cv, 0, h-1, "╰", bc)
+			putGlyph(cv, w-1, h-1, "╯", bc)
+			for x := 1; x < w-1; x++ {
+				putGlyph(cv, x, 0, "─", bc)
+				putGlyph(cv, x, h-1, "─", bc)
+			}
+			for y := 1; y < h-1; y++ {
+				putGlyph(cv, 0, y, "│", bc)
+				putGlyph(cv, w-1, y, "│", bc)
+			}
 		}
 		return padCanvas(cv, w, h)
 	})

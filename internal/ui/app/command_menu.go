@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -11,27 +12,36 @@ import (
 	"github.com/AlvinPlayz23/myagent/internal/ui/kit"
 )
 
-// maxCommandMenuRows matches OpenCode's slash menu: a tall list that covers
-// most of the transcript instead of a five-row peek.
+// maxCommandMenuRows caps the composer-attached menu: 8 body rows plus the
+// rounded top and bottom borders, matching kimi-code's COMPLETION_MENU_ROWS.
 const maxCommandMenuRows = 10
 
-// commandMenu is the inline slash menu: command rows above the composer, with
-// the composer itself acting as the filter input. It stays host-driven, so
-// typing, arrows, tab, enter, and esc keep running through the legacy onKey
-// path; the shell only paints rows and forwards clicks.
+// commandMenu is the composer-attached picker (kimi-code completion-menu):
+// a rounded-border panel that floats directly above the composer, matching
+// its width. It paints the typed "/" command menu plus the @ file, $ skill,
+// and /effort pickers. Keys stay on the legacy onKey path through the focused
+// composer; the shell only paints rows and forwards clicks/selection.
 type commandMenu struct {
 	kit.WidgetBase
 
-	list *kit.List
+	shell  *Shell
+	list   *kit.List
+	slider *kit.Slider
+	mode   tui.KitPickerMode
+	title  string
+	desc   string
 }
 
 func newCommandMenu(s *Shell) *commandMenu {
 	m := &commandMenu{
 		WidgetBase: kit.NewWidgetBase("kit.commands"),
+		shell:      s,
 		list: kit.NewList(kit.ListOpts{
-			ID:      "kit.commands.rows",
-			Palette: true,
+			ID:         "kit.commands.rows",
+			Pointer:    "→",
+			Completion: true,
 		}),
+		slider: kit.NewSlider(kit.SliderOpts{ID: "kit.commands.slider"}),
 	}
 	m.list.OnChoose = func(row kit.ListRow) bool {
 		s.emit(s.host.KitPickerAccept(row.ID))
@@ -40,68 +50,98 @@ func newCommandMenu(s *Shell) *commandMenu {
 	return m
 }
 
-// Layout reserves the last column for the scrollbar, matching the OpenCode
-// palette.
+// Layout reserves the rounded border (1 cell each side) and a 1-cell inner
+// pad around the body.
 func (m *commandMenu) Layout(r kit.Rect) {
 	m.SetBounds(r)
-	m.list.Layout(kit.Rect{X: r.X, Y: r.Y, W: max(0, r.W-1), H: r.H})
+	inner := kit.Rect{X: r.X + 2, Y: r.Y + 1, W: max(1, r.W-4), H: max(1, r.H-2)}
+	if m.mode == tui.KitPickerSlider {
+		m.slider.Layout(kit.Rect{X: inner.X, Y: inner.Y + 1, W: inner.W, H: min(2, inner.H)})
+		return
+	}
+	m.list.Layout(inner)
 }
 
-// Render paints the rows and a one-column scrollbar when they overflow.
+// Render paints the rounded primary border, raised surface, and the active
+// body (completion rows or the effort slider).
 func (m *commandMenu) Render(w, h int) string {
-	if w <= 0 || h <= 0 {
+	if w < 4 || h < 3 {
 		return ""
 	}
-	listW := max(1, w-1)
-	lines := strings.Split(m.list.Render(listW, h), "\n")
-	if len(lines) < h {
-		lines = append(lines, make([]string, h-len(lines))...)
-	}
-	if len(lines) > h {
-		lines = lines[:h]
-	}
-
-	thumbStart, thumbSize := m.thumb(h)
 	th := kit.DefaultTheme()
-	track := lipgloss.NewStyle().Foreground(th.Text.Faint.Color()).Render("│")
-	thumb := lipgloss.NewStyle().Foreground(th.Text.Muted.Color()).Render("┃")
-	for i := range lines {
-		if pad := listW - ansi.StringWidth(lines[i]); pad > 0 {
-			lines[i] += strings.Repeat(" ", pad)
-		}
-		switch {
-		case thumbStart < 0:
-			lines[i] += " "
-		case i >= thumbStart && i < thumbStart+thumbSize:
-			lines[i] += thumb
-		default:
-			lines[i] += track
-		}
+	border := lipgloss.NewStyle().Foreground(th.Border.Base.Focused())
+	innerW, innerH := max(1, w-4), max(1, h-2)
+
+	var body string
+	if m.mode == tui.KitPickerSlider {
+		body = m.renderSliderInner(innerW, innerH)
+	} else {
+		body = m.list.Render(innerW, innerH)
 	}
-	// The menu sits on the same raised surface as the composer for every
-	// theme; the fill also backs the scrollbar column.
-	return kit.PaintBlock(strings.Join(lines, "\n"), w, h, th.Background.Raised.Base)
+	painted := kit.PaintBlock(body, innerW, innerH, th.Background.Raised.Base)
+	rows := strings.Split(painted, "\n")
+
+	dash := strings.Repeat("─", w-2)
+	lines := make([]string, 0, h)
+	lines = append(lines, border.Render("╭"+dash+"╮"))
+	for i := 0; i < innerH; i++ {
+		row := ""
+		if i < len(rows) {
+			row = rows[i]
+		}
+		if pad := innerW - ansi.StringWidth(row); pad > 0 {
+			row += strings.Repeat(" ", pad)
+		}
+		row = ansi.Truncate(row, innerW, "")
+		// Paint the surface behind the inner pad too so the menu stays opaque.
+		pad := lipgloss.NewStyle().Background(th.Background.Raised.Base.Color()).Render(" ")
+		lines = append(lines, border.Render("│")+pad+row+pad+border.Render("│"))
+	}
+	lines = append(lines, border.Render("╰"+dash+"╯"))
+	return fitBlock(strings.Join(lines, "\n"), w, h)
 }
 
-// thumb resolves the scrollbar thumb from the list's visible window.
-func (m *commandMenu) thumb(h int) (start, size int) {
-	total := len(m.list.Rows)
-	if total <= h || h <= 0 {
-		return -1, 0
+// renderSliderInner paints the effort picker body: title, slider control, and
+// the selected stop's description.
+func (m *commandMenu) renderSliderInner(w, h int) string {
+	th := kit.DefaultTheme()
+	var lines []string
+	if h > 0 {
+		title := lipgloss.NewStyle().Bold(true).Foreground(th.Text.Base.Color()).
+			Render(ansi.Truncate(m.title, w, "…"))
+		lines = append(lines, title)
 	}
-	first, count := m.list.Window(h)
-	size = max(1, h*max(1, count)/total)
-	if size > h {
-		size = h
+	if h > 2 {
+		lines = append(lines, strings.Split(m.slider.Render(w, 2), "\n")...)
 	}
-	maxStart := max(0, h-size)
-	lastFirst := max(1, total-count)
-	start = min(maxStart, first*maxStart/lastFirst)
-	return start, size
+	for len(lines) < h-1 {
+		lines = append(lines, "")
+	}
+	if h > 1 && m.desc != "" {
+		desc := lipgloss.NewStyle().Foreground(th.Text.Muted.Color()).
+			Render(ansi.Truncate(m.desc, w, "…"))
+		lines = append(lines, desc)
+	} else if h > 1 {
+		lines = append(lines, "")
+	}
+	return fitBlock(strings.Join(lines, "\n"), w, h)
 }
 
-// Mouse forwards row clicks so first-click selection matches the dialog path.
+// Mouse forwards row clicks and slider clicks to the host picker.
 func (m *commandMenu) Mouse(ev tea.MouseMsg, _ kit.Rect) bool {
+	if m.mode == tui.KitPickerSlider {
+		click, ok := ev.(tea.MouseClickMsg)
+		if !ok || click.Button != tea.MouseLeft {
+			return false
+		}
+		track := m.slider.Bounds()
+		if !track.Contains(click.X, click.Y) {
+			return false
+		}
+		id := strconv.Itoa(m.slider.IndexAtX(click.X - track.X))
+		m.shell.emit(m.shell.host.KitPickerAccept(id))
+		return true
+	}
 	return m.list.Mouse(ev, m.list.Bounds())
 }
 
@@ -114,28 +154,59 @@ func (m *commandMenu) FocusTarget() *kit.FocusTarget { return nil }
 // Children exposes the row list for hit registration.
 func (m *commandMenu) Children() []kit.Widget { return []kit.Widget{m.list} }
 
-// syncCommandMenu mirrors the host-filtered command rows onto the inline menu.
+// syncCommandMenu mirrors the host-filtered inline picker onto the attached
+// menu, switching between completion rows and the effort slider.
 func (s *Shell) syncCommandMenu(state tui.KitPickerState) {
-	rows := make([]kit.ListRow, 0, len(state.Items))
-	for _, item := range state.Items {
-		rows = append(rows, kit.ListRow{ID: item.ID, Title: item.Title, Desc: item.Desc})
-	}
 	sig := pickerSignature(state)
 	if s.menuOpen && sig == s.menuSig {
 		return
 	}
-	s.menu.list.SetRows(rows)
-	s.menuRows = len(rows)
-	if state.SelectedID != "" {
-		for i, row := range rows {
-			if row.ID != state.SelectedID {
-				continue
-			}
-			s.menu.list.Selected = i
-			break
+	s.menu.mode = state.Mode
+	s.menu.title = state.Title
+	s.menu.desc = ""
+	switch state.Mode {
+	case tui.KitPickerSlider:
+		stops := make([]string, len(state.Items))
+		for i, item := range state.Items {
+			stops[i] = item.Title
 		}
+		value, err := strconv.Atoi(state.SelectedID)
+		if err != nil {
+			value = 0
+		}
+		s.menu.slider.SetState(stops, value)
+		if value >= 0 && value < len(state.Items) {
+			s.menu.desc = state.Items[value].Desc
+			if s.menu.desc == "" {
+				s.menu.desc = state.Items[value].Title
+			}
+		}
+		s.menuRows = 2 + 1 + 2 + 1
+	default:
+		rows := make([]kit.ListRow, 0, len(state.Items))
+		for _, item := range state.Items {
+			rows = append(rows, kit.ListRow{
+				ID:     item.ID,
+				Title:  item.Title,
+				Desc:   item.Desc,
+				Footer: item.Footer,
+				Header: item.Header,
+			})
+		}
+		s.menu.list.SetRows(rows)
+		if state.SelectedID != "" {
+			for i, row := range rows {
+				if row.ID != state.SelectedID {
+					continue
+				}
+				s.menu.list.Selected = i
+				break
+			}
+		}
+		s.menu.list.MarkDirty()
+		s.menuRows = len(rows) + 2
 	}
-	s.menu.list.MarkDirty()
+	s.menu.MarkDirty()
 	s.menuSig = sig
 	if !s.menuOpen {
 		s.menuOpen = true
