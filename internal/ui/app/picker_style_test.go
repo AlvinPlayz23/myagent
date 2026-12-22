@@ -107,6 +107,25 @@ func TestModelMenuClickChoosesRow(t *testing.T) {
 	}
 }
 
+// TestModelMenuKeepsEmptySearchVisible pins the no-match state: the attached
+// menu stays one row tall and shows "No results found" instead of vanishing.
+func TestModelMenuKeepsEmptySearchVisible(t *testing.T) {
+	host := pickerHost()
+	host.picker.Mode = tui.KitPickerList
+	host.picker.Inline = true
+	host.picker.SelectedID = ""
+	host.picker.Items = []tui.KitPickerItem{{Title: "No results found", Header: true}}
+	s := newTestShell(host)
+	s.Sync()
+	frame := ansi.Strip(s.Render(80, 24))
+	if !s.menuOpen || s.menuR.H != 1 {
+		t.Fatalf("empty menu = open %v rect %+v, want one visible row", s.menuOpen, s.menuR)
+	}
+	if !strings.Contains(frame, "No results found") {
+		t.Fatalf("empty menu frame missing message:\n%s", frame)
+	}
+}
+
 func TestPickerPaletteFrames(t *testing.T) {
 	for _, kind := range []string{"models", "commands"} {
 		for _, size := range [][2]int{{120, 40}, {80, 24}, {40, 18}} {

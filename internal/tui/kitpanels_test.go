@@ -257,6 +257,22 @@ func TestModelSearchComposerChrome(t *testing.T) {
 	}
 }
 
+// TestModelPickerEmptySearchRow keeps the attached menu visible when the
+// filter matches nothing: one non-selectable "No results found" row.
+func TestModelPickerEmptySearchRow(t *testing.T) {
+	m := newPanelModel()
+	m.availableModels = func() []modelcatalog.Model {
+		return []modelcatalog.Model{{Provider: "local", ID: "sonnet", Name: "Sonnet"}}
+	}
+	m.selectModel = func(string, string) (llm.Provider, llm.Model, error) { return nil, llm.Model{}, nil }
+	m.openModelPicker("")
+	m.onKey(tea.KeyPressMsg{Code: 'z', Text: "z"})
+	state := m.kitModelPicker()
+	if len(state.Items) != 1 || !state.Items[0].Header || state.Items[0].Title != "No results found" {
+		t.Fatalf("empty search items = %+v, want one No results found header", state.Items)
+	}
+}
+
 // TestKitPickerAcceptSelectsThenActivates covers the click contract: a click
 // that lands on a non-selected row only moves the cursor; clicking the already
 // selected row runs the legacy Enter action.

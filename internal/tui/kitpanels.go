@@ -131,6 +131,11 @@ func (m *model) kitModelPicker() KitPickerState {
 		}
 		state.Items = append(state.Items, KitPickerItem{ID: item.Ref(), Title: title, Desc: desc, Group: group, Footer: strings.Join(metadata, " · ")})
 	}
+	if len(state.Items) == 0 {
+		// Keep the attached menu visible with a non-selectable empty state
+		// instead of letting the search collapse the popover to zero rows.
+		state.Items = append(state.Items, KitPickerItem{Title: "No results found", Header: true})
+	}
 	return state
 }
 
