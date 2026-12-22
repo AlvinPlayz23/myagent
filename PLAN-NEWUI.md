@@ -1,16 +1,16 @@
 # Plan: Port the kimi-code TUI look into the myagent Go TUI
 
-Status: in progress · Scope: `internal/tui`, `internal/ui/app`, `internal/ui/kit`,
-goldens, `GOTUI.md` · Reference: `kimi-code/` (MoonshotAI kimi-code, read-only
-design reference)
+Status: complete (minimal component pass finished 2026-12-22) · Scope:
+`internal/tui`, `internal/ui/app`, `internal/ui/kit`, goldens, `GOTUI.md` ·
+Reference: `kimi-code/` (MoonshotAI kimi-code, read-only design reference)
 
 ## Goal
 
 Make the myagent terminal UI read like the kimi-code CLI: one flat, dim,
-gutter-inset transcript; a framed composer with a `>` prompt; one-line tool
-rows that fold into summarized groups; a two-line status footer; and a
-spinner activity line. Same information myagent already produces, different
-presentation.
+gutter-inset transcript; a single tight boxed composer with a `❯` prompt;
+one-line tool rows that fold into summarized groups; a two-line status footer;
+and a minimal component grammar with no competing frames, rails, or selection
+fills. Same information myagent already produces, different presentation.
 
 This is a **design port, not a code port**. kimi-code's TUI is TypeScript on
 its own `@moonshot-ai/pi-tui` DOM engine; myagent's is Go on Bubble Tea +
@@ -51,8 +51,9 @@ interaction model, never the code, the brand, the mascot or the name.
 - Flat, mostly monochrome. Text tiers do the work: text `#E0E0E0`,
   textStrong, textDim `#888`, textMuted. No card fills, no raised surfaces in
   the transcript.
-- One cool primary `#4FA8FF`, one teal accent `#5BC0BE`, amber `roleUser
-  #FFCB6B`, purple `shellMode #BD93F9`, green/amber/red only for state.
+- One cool primary `#4FA8FF`, one teal accent `#5BC0BE`, lifted primary blue
+  `roleUser` (`#8CC8FF` dark / `#1565C0` light), purple `shellMode #BD93F9`,
+  green/amber/red only for state.
 - Hover is an **alpha overlay of text over the terminal background**
   (0.08 hover, 0.14 pressed), not a theme surface token. Transcript only.
 - Light/dark are two full palettes, not adaptive mixes of one.
@@ -65,14 +66,15 @@ interaction model, never the code, the brand, the mascot or the name.
 - Markers: `❯ ` user, `● ` assistant/tool status, `  ` continuation.
 
 ### 3. User message
-`❯ ` in bold amber + the prompt in bold amber, plain wrapped text, no bubble,
-no background. Images become thumbnails capped at 40 cols × 12 rows. A
-sticky copy of the last user message pins at the top while scrolled.
-The chat bubble stays available as a `/customize` option.
+`❯ ` in bold `roleUser` + the prompt in non-bold `roleUser`, plain wrapped
+text, no bubble, no background. Images become thumbnails capped at 40 cols ×
+12 rows. The right-aligned chat bubble stays available as a `/customize`
+option on wide terminals.
 
 ### 4. Assistant message
-`● ` bullet + markdown at indent 2. While streaming the markdown renders in
-a "transient" theme variant. Content is trimmed and cached by width.
+Plain markdown at the message indent with no marker dot. While streaming the
+markdown renders in a "transient" theme variant. Content is trimmed and
+cached by width.
 
 ### 5. Thinking
 - Live: `● Thinking` + a title sweep animation.
@@ -99,50 +101,81 @@ One header line, then an optional 3-line outcome preview, then an expand hint:
 - Hover highlights the header row; click toggles the body.
 
 ### 7. Tool groups
-Consecutive calls collapse into one summary item:
+Consecutive calls collapse into one summary item with quiet indented rows:
 
 ```
 ● Read 3 files, ran 2 commands · 1.4s
-  └ reading kit.go · 3s
+  reading kit.go · 3s
+  running go test ./... · 1s
 ```
 
-- Title grammar is a verb table (`reading files`, `searching patterns`,
-  `editing files`, `running commands`, `loading skills`, `updating todos`,
-  `calling <mcp server>`, …) with present/past tense by state.
-- A live tail row shows what is running now plus elapsed time.
-- Expanded groups list each member as a row with its own detail; `Show less`
-  collapses. Density setting: compact / balanced / detailed.
+- The group marker carries outcome: green `●` on success, red `✗` on any
+  error, spinner while running. Title grammar is a verb table (`reading
+  files`, `searching patterns`, `editing files`, `running commands`,
+  `loading skills`, `updating todos`, `calling <mcp server>`, …) with
+  present/past tense by state.
+- Balanced density adds one 2-space-indented muted subrow per tool kind when
+  a group mixes kinds; no tree connectors.
+- A live tail row shows what is running now plus elapsed time, also with the
+  plain indent.
+- Expanded groups list each member at the same plain indent plus `Show less`;
+  density setting: compact / balanced / detailed.
 
 ### 8. Footer (two lines)
 ```
-plan  model-name  thinking: high   ~/src/myagent  git:(main)     tip text…
-hint or warning text                    context: 42% (84.1K/200K)
+plan · model-name · high · ~/src/myagent · git:(main) · file.go     context: 42% (84.1K/200K)
+⠋ Working for 12s · status hint
 ```
-- Left slots: mode badges, model, tasks, environment, cwd, git.
-- Right: rotating tips (weighted rotation, 10s).
-- Line 2: transient hint left, context usage right.
+- Line 1: ` · `-joined metadata left — bold primary profile, base model, muted
+  non-default effort, muted cwd/git, primary file — and muted context usage
+  right-aligned.
+- Line 2: loader plus busy state or transient hint; when idle with no hint it
+  shows the rotating muted tip.
+- The default key hint is gone; the composer's hint is not repeated.
 
 ### 9. Activity / working line
-Spinner (`🌑…` moon or braille) + `Working for 12s` + ` · Tip: …`; idle shows
-`Worked for 12s · done 3:04 PM`. While retrying: the retry detail.
+Line 2 of the footer carries the loader (`wave`, `spinner`, or `shimmer`) and
+the live `Working for 12s` label; idle completed turns show `Worked for Ns ·
+done h:mm` as the hint, and retries show the retry detail.
 
 ### 10. Composer
-- Rounded frame drawn around *every* line:
-  `╭────────╮ / │ text   │ / ╰────────╯`; focus brightens the border.
-- `> ` prompt symbol injected into the first content line (bash mode: `!`
-  and a `! shell mode` label in the top border).
-- Autocomplete (`/commands`, `@files`) floats directly above the frame.
-- Queued prompts sit above with a `─` divider and a hint row
-  (`↑ to edit · ctrl-s to steer`).
+- The rounded box is the only persistent frame: tight gutter
+  `│ ❯ text │` (continuations use a three-cell gutter + one right pad),
+  focus brightens the border. Bash mode swaps the glyph to `!`, the border to
+  violet, and adds a ` ! shell ` top-border label.
+- Default `textW = width - 6`.
+- Completion pickers (`/commands`, `@files`, `$skills`, `/effort`) float
+  directly above the composer as a borderless raised popover sharing the
+  composer width, with one cell of horizontal pad, max 8 rows, and a 4-row
+  effort slider (title, 2-row rail, selected description).
+- Queued prompts sit above with `  ❯ label · text` rows and a muted foot hint
+  (`↑ to edit · will send after current task`); no divider rule.
 - Paste placeholders `[paste #1 +120 lines]`, inline skill tokens highlighted.
 
 ### 11. Welcome
-Framed info card: `╭─…─╮` with Directory / Session / Model / Version rows,
-plus the wordmark. Not the current free-floating logo + menu.
+Borderless centered two-tone block wordmark, one hint line, and one compact
+muted metadata line (`cwd · model · session · version`), placed in the top
+third of the content column. The composer below is the only framed element;
+welcome and session share one full column width (no 75-column cap). Alternate
+welcome styles stay in `/customize`.
 
 ### 12. Pickers/dialogs
-Rounded border, `❯` pointer, bold title, dim description, `← current` on the
-active row, grouped headers, keyboard hints at the bottom.
+- One calm selection grammar everywhere: pointer (`❯`, or `→` in the inline
+  completion menu) plus a bold primary title, never a full-row fill.
+- Category headers are plain bold strong labels with no `────` rules; blank
+  group separators are skipped where panels opt into compact sections.
+- Inline completion descriptions align in a shared name column (clamped
+  10–28 cells).
+- Modal dialogs keep their rounded border and footer key hints, but tighten
+  vertically: title directly above the body, search directly above the list,
+  no nav-hint row. Palette result counts sit right-aligned on the search row;
+  details are at most two muted lines with no rule; panel hints duplicate the
+  footer only when they carry extra information.
+- Toasts are single-line opaque strips on `Raised.Base`: tinted semantic
+  glyph, calm `Title · Message`, inline muted `+N more`, right-aligned
+  `› action` (bold primary on hover); width cap 44, no rail, no title card.
+- Tabs show the active tab in bold primary ink without a fill, separated by
+  `│`, with busy spinners and unread `●` preserved.
 
 ## Mapping table (reference → myagent)
 
@@ -162,9 +195,9 @@ active row, grouped headers, keyboard hints at the bottom.
 | `sticky-user-message.ts` | new sticky row above `ScrollBox` | add |
 | `footer.ts` | `internal/ui/kit/footer.go` | restyle to two lines |
 | `activity-pane.ts` | status line (legacy) + footer busy state | add working line |
-| `custom-editor.ts` | `renderComposerAt` in `kit.go` | reframe |
-| `welcome.ts` | `welcome.go` | framed card |
-| `dock-section.ts` | `internal/ui/kit/dock.go` | divider + hints |
+| `custom-editor.ts` | `renderComposerAt` in `kit.go` | minimal boxed gutter |
+| `welcome.ts` | `welcome.go` | borderless wordmark + metadata line |
+| `dock-section.ts` | `internal/ui/kit/dock.go` | plain rows + foot hint |
 | `panes/queue-pane.ts` | queued follow-up renderer in `model.go` | restyle |
 | `theme/hover-color.ts` | `internal/ui/kit/hoverable.go` | pointer-alpha hover (transcript) |
 | `markdown/markdown.ts` | `markdown.go` | token-driven theme fixes |
@@ -229,39 +262,54 @@ Files: new `internal/tui/tool_kinds.go`, `tool_views.go`
 Files: `internal/tui/kit.go` (`renderComposerAt`, `KitSetComposerWidth`),
 `model.go` (`composerHeight`, `fixedHeight`), `composer_selection.go`
 (`composerGeomFor`), `file_mentions.go`, `commands.go`.
-- Rounded frame on every line; width budget
-  `1 border + 1 pad + text + 1 pad + 1 border`.
-- Inject `> ` on the first content line (bash `!` + border label).
+- Rounded frame on every line with a tight gutter; width budget
+  `1 border + 1 pad + 1 glyph + 1 pad + text + 1 pad + 1 border` (`textW = w-6`).
+- Inject `❯ ` on the first content line (bash `!` + ` ! shell ` label).
 - Move the model/effort label out of the composer into the footer.
-- Autocomplete above the frame; queued messages above that.
+- Borderless completion popover above the frame; plain dock rows above that.
 - Tests: `composer_model_test.go`, `composer_selection_test.go`,
   `kit_test.go`, `file_mentions_test.go`.
 
 ### Phase 7 — Footer, activity line, sidebar
 Files: `internal/ui/kit/footer.go`, `internal/tui/kit.go` (`KitFooter`,
 `KitSidebar`), `internal/ui/app/shell.go` (measure).
-- Two-line footer with left slots and right tips; context string on line 2.
-- Activity line: spinner + `Working for Ns` + tip; `Worked for Ns · done
-  h:mm` when idle.
-- Usage sidebar stays optional but gets flat rows.
+- Two-line footer: line 1 ` · ` metadata left + context usage right; line 2
+  loader + busy/hint, else rotating muted tip when idle.
+- Activity line: footer line 2 shows loader + `Working for Ns`; `Worked for Ns
+  · done h:mm` when idle with no status.
+- Usage sidebar stays optional with flat rows.
 - Tests: `s4_test.go`, footer unit tests.
 
 ### Phase 8 — Welcome
 Files: `internal/tui/welcome.go`, `internal/ui/app/shell.go` (welcome band).
-- Framed info card + wordmark + menu rows, centered, max 75 cells.
+- Borderless centered wordmark, hint, and muted metadata row; top third of
+  the content column at full shared column width.
 - Animated welcome styles stay as alternates.
 
 ### Phase 9 — Pickers, dialogs, dock
 Files: `internal/ui/app/picker.go`, `internal/ui/kit/dialog.go`,
 `internal/ui/kit/dock.go`, `internal/tui/kitpanels.go`.
-- Rounded dialog border, `❯` pointer, bold title, dim description,
-  `← current`, group headers, bottom key hints.
-- Dock: `─` divider + hint row for queued prompts.
+- Unified minimal selection (`❯`/`→` + bold primary title, no row fill),
+  plain bold headers with no rules, tightened dialog body, search-row result
+  count, 2-line plain details, deduplicated panel hints, single-line toast
+  strip on `Raised.Base`.
+- Dock: `  ❯ label · text` rows + muted foot hint, no divider.
 
 ### Phase 10 — Polish, perf, docs
 - Re-run goldens with `UPDATE_GOLDENS=1`, review each frame by eye.
 - Benchmark `internal/ui/app/bench_test.go` at 200×60 streaming.
 - Update `GOTUI.md` and `README.md`.
+
+### Phase 11 — Minimal component pass (complete 2026-12-22)
+- Reworked every kit/app component around one grammar: whitespace and weight
+  instead of rules, rails, and selection fills; kept the existing colour
+  tokens unchanged.
+- Borderless welcome, tight boxed composer, indented plain tool-group
+  subrows, two-line footer (` · ` metadata + context right; tip on line 2),
+  borderless raised completion popover, unified pointer + bold primary
+  selection, compact dialogs, single-line toasts, plain dock rows, and
+  bold-primary tabs.
+- Regenerated kit/app goldens for the new geometry; `go test ./...` green.
 
 ## Risks and mitigations
 

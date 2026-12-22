@@ -36,15 +36,18 @@ type ListOpts struct {
 	MaxRows int
 	// NoMotion swaps the ● marker for the ▪ fallback.
 	NoMotion bool
-	// Palette uses compact command-palette selection chrome.
-	Compact         bool
+	// Palette makes a first click select and activate immediately, as in the
+	// command palette.
+	Compact bool
+	// SectionDividers skips blank separator lines between groups; headers are
+	// always plain bold labels without rules.
 	SectionDividers bool
 	Palette         bool
 	// Pointer overrides the selected-row gutter marker (default ❯). The
 	// composer-attached completion menu uses kimi-code's → pointer.
 	Pointer string
-	// Completion paints kimi-code's completion selection: no row fill, the
-	// selected marker and title are bold primary and the description stays dim.
+	// Completion aligns descriptions into a shared name column (clamped
+	// 10–28 cells) and uses the → pointer.
 	Completion bool
 }
 

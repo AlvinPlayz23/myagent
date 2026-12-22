@@ -104,7 +104,8 @@ func paletteFromTokens(t Tokens) palette {
 func newTokens() Tokens {
 	// The default palette follows the kimi-code ink model: a flat, mostly
 	// monochrome set where text tiers do the work, plus one cool primary, a
-	// teal accent, amber for user prompts, and purple for shell mode.
+	// teal accent, lifted primary blue for user prompts, and purple for shell
+	// mode.
 	bgBase := adaptiveColor{Light: lipgloss.Color("#FFFFFF"), Dark: lipgloss.Color("#0A0A0A")}
 	textPrimary := adaptiveColor{Light: lipgloss.Color("#1A1A1A"), Dark: lipgloss.Color("#E0E0E0")}
 	textBright := adaptiveColor{Light: lipgloss.Color("#1A1A1A"), Dark: lipgloss.Color("#F5F5F5")}

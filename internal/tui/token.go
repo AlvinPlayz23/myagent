@@ -267,7 +267,7 @@ type Tokens struct {
 // in the S1 token sweep so selection and filled badges stop borrowing action
 // roles: text.selection.base and text.inverse respectively.
 //
-// RoleUser and ShellMode are the kimi-code semantic roles: amber for user
+// RoleUser and ShellMode are the semantic roles: lifted primary blue for user
 // prompts and purple for shell mode. They are additive to the OpenCode set.
 type TextTokens struct {
 	Base  Token

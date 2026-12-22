@@ -178,9 +178,10 @@ in `config.json` separate.
 `/customize` selects the empty-session welcome shown at startup and after
 `/new`, the composer style (Boxed, Ruled, or Classic), the tool display density
 (Compact, Balanced, or Detailed), user-message style, and theme. The default
-welcome is the framed `myagent` wordmark card; the optional dotted orb animates
-only while the empty welcome is visible. The choice is persisted in
-`config.json`. The composer stays pinned to the bottom of the screen.
+welcome is a borderless centered `myagent` wordmark with a compact metadata
+line; the optional dotted orb animates only while the empty welcome is visible.
+The choice is persisted in `config.json`. The composer stays pinned to the
+bottom of the screen.
 `/tools` lists every tool in the active registry — the built-ins `read`,
 `write`, `edit`, and `bash`, any plugin shell tools, and the optional
 `websearch` tool when enabled — and lets you toggle each one. Disabled tools are removed from the registry and the system prompt,

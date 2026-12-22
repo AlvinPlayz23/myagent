@@ -53,11 +53,11 @@ type ComposerFooterOpts struct {
 	Animations bool
 }
 
-// ComposerFooter is the two-line status block below the textarea (kimi-code
-// footer layout): line 1 carries the left slots (profile badge, model +
-// thinking effort, cwd, git, file chip) and a rotating tip on the right; line
-// 2 carries the transient hint or activity label on the left and the context
-// usage string on the right.
+// ComposerFooter is the two-line status block below the textarea. Line 1
+// carries ` · `-joined metadata on the left (bold primary profile, model, a
+// muted non-default effort, cwd, git, primary file) and the muted context
+// usage right-aligned. Line 2 carries the loader and busy/hint label, or the
+// rotating muted tip when idle with no hint.
 type ComposerFooter struct {
 	WidgetBase
 

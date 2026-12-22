@@ -584,9 +584,9 @@ func (t *transcript) renderBlock(b *block, width int) string {
 	var out string
 	switch b.kind {
 	case blockUser:
-		// Two presentations: the kimi-style flat line (default) is a bold amber
-		// ❯ marker plus plain wrapped text; the right-aligned chat bubble stays
-		// available as a /customize option on wide terminals.
+		// Two presentations: the kimi-style flat line (default) is a bold
+		// roleUser ❯ marker plus plain wrapped text; the right-aligned chat
+		// bubble stays available as a /customize option on wide terminals.
 		if t.userAlign == userAlignRight && width >= chatBubbleMinWidth {
 			maxBubble := min(chatBubbleMaxWidth, min(width-6, max(24, (width*2)/3)))
 			contentWidth := 0

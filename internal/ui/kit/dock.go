@@ -98,7 +98,7 @@ func (d *Dock) Render(w, h int) string {
 	})
 }
 
-// renderRow paints one entry as `  ❯ label  text` with a muted right hint.
+// renderRow paints one entry as `  ❯ label · text` with a muted right hint.
 func (d *Dock) renderRow(row DockRow, w int) string {
 	th := DefaultTheme()
 	cv := lipgloss.NewCanvas(w, 1)

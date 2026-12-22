@@ -15,6 +15,14 @@ tab rails, hover states, and per-part streaming caches. We want that feel in mya
 contract mined from its actual source; OpenTUI semantics survive only as the §3.0.1
 mechanics substrate.
 
+> **Applied myagent style (2026-12-22):** the kit keeps the retained architecture
+> below, but the current component grammar is deliberately more minimal than the
+> OpenCode card/rail idiom: borderless welcome, one tight boxed composer, pointer +
+> bold-primary selection with no row fills, plain bold headers without rules,
+> single-line toasts, and plain dock rows. The colour tokens are unchanged. See the
+> final dated entry at the bottom of this file for the concrete layout; §3.0 and
+> §3.0.D remain the source-of-record notes for the original OpenCode inspiration.
+
 ### Why this is now achievable in Go
 
 | OpenTUI/OpenCode capability | Go equivalent available today |
@@ -350,7 +358,7 @@ during layout for hit-testing (`hitregistry.go`).
 | `List` | Scrollable selectable rows (up/down, enter) with optional recency order — generalizes `model_picker.go` / `tools_picker.go` internals. |
 | `Tabs` | Horizontal rail of session tabs, active tab accent, click-to-switch. |
 | `DialogStack` | Modal manager: dimmed backdrop + stacked dialogs; intercepts all unhandled keys/mouse until empty (see 3.4). |
-| `ToastHost` | Overlay column top-right (`top 1, right 2`, content-fit width ≤ min(60, w−6)), anchored to the main column, single left rail tinted by variant, FIFO one-visible + `+N more`, 5000 ms TTL with hover-pause, click dismisses and runs `› action`; auto-drain via tick driver — key-passive band (see 3.0.D). |
+| `ToastHost` | Overlay strip top-right (`top 1, right 2`, content-fit single-line width ≤ min(44, w−6)), anchored to the main column, opaque `Raised.Base` fill with a tinted semantic glyph (no rail, no title card), truncating `Title · Message` with inline muted `+N more` and right-aligned `› action`; FIFO, 5000 ms TTL with hover-pause, click dismisses and runs the action; auto-drain via tick driver — key-passive band (see final dated entry). |
 | `TickDriver` | Single `tea.Tick` loop at ~15–20 fps **only while animations/toasts are active**; widgets subscribe with an `Invalidator` callback. |
 
 ### 3.3 Render pipeline per frame
@@ -734,3 +742,53 @@ The shell now follows the kimi-code TUI look across every component:
 
 Verification: `go test ./...` passes; kit and app golden frames were
 regenerated for the new geometry and look.
+
+## 2026-12-22 — minimal component pass
+
+Reworked the whole TUI around one restrained component/layout grammar. Palette
+and theme tokens are unchanged; dialogs keep their rounded blue border.
+
+- **Welcome**: borderless centered two-tone block wordmark, hint, and one
+  compact muted metadata line (`cwd · model · session · version`) in the top
+  third of the content column. The 75-column cap is gone so welcome and
+  session share the same composer width. Alternate welcome styles are
+  untouched.
+- **Composer**: the rounded box is the only persistent frame. Tight gutter
+  `│ ❯ text │` (`textW = w-6`, continuation rows use a 3-cell gutter + one
+  trailing pad); bash mode swaps to `!` and a ` ! shell ` top label. Focus and
+  border colors unchanged.
+- **Transcript**: user marker `❯` is bold `roleUser` with non-bold body;
+  thinking header and tool rows keep their style. Tool-group markers carry
+  state (green `●`, red `✗` on any error, spinner while running); balanced
+  kind subrows, expanded members, and the live tail are plain 2-space
+  indented muted lines with no `├`/`└` connectors; durations and `Show less`
+  stay.
+- **Footer**: line 1 joins profile (bold primary), model (base), non-default
+  effort (muted), cwd, git, and file (primary) with ` · `, with muted context
+  usage right-aligned. Line 2 shows loader + busy/hint, or the rotating muted
+  tip when idle with no hint. The default `ctrl+p commands · $ skills` hint is
+  gone.
+- **Completion menu**: borderless raised popover on `Raised.Base` sharing the
+  composer width with a 1-cell horizontal pad; `→` pointer + bold primary
+  title, no row fill; descriptions align in a shared name column clamped
+  10–28 cells; 8-row cap; `/effort` slider is 4 rows (title, 2-row rail,
+  description).
+- **Lists and dialogs**: unified selection everywhere is pointer (`❯`, or `→`
+  in completion) + bold primary title with no full-row fill. Headers are plain
+  bold strong labels (no `────` rules; blank group separators are still
+  skipped where opted in). Dialog body follows the title directly, search
+  precedes the list directly, the nav-hint row is removed, palette counts are
+  right-aligned on the search row when non-zero, details are 2 muted lines
+  with no rule, and panel hints only keep information the footer doesn't
+  already show.
+- **Toasts**: single-line opaque strip on `Raised.Base`, horizontal pad 1,
+  tinted semantic glyph, calm `Title · Message`, inline muted `+N more`,
+  right-aligned `› action` (hover = bold primary); height 1, width cap 44, no
+  rail or title card.
+- **Dock / tabs**: dock drops the divider rule: `  ❯ label · text` rows plus a
+  muted foot hint, height `len(rows)+1`. Active tabs are bold primary text
+  with no selection fill, keeping `│` separators, busy spinner, and unread
+  `●`.
+
+Verification: `go test ./...` passes; kit and app golden frames were
+regenerated for the new layout and copy.

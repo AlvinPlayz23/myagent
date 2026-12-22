@@ -1,18 +1,13 @@
 
 
 
+
  ╭────────────────────────────────────╮
  │  Select a model               esc  │
- │                                    │
- │  Search models…                    │
- │                                    │
+ │  Search models…         3 results  │
  │    alpha                       8k  │
  │  ❯ beta          ✓ current · 200k  │
  │  …                                 │
- │                                    │
- │  ────────────────────────────────  │
  │  p/b                               │
  │                                    │
- │                                    │
- │  ↑↓ move  ↵ select                 │
  ╰────────────────────────────────────╯

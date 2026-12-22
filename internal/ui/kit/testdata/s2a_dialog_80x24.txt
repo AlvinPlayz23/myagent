@@ -6,18 +6,18 @@
  ┃  The pack contains many widgets with borders and padded surfaces. This
  ┃  paragr╭──────────────────────────────────────────────────────────╮th-
  ┃  aware │  Select a model                                          │al
- ┃  sizes.│                                                          │
- ┃        │  search models                                           │
- ┃        │                                                          │
+ ┃  sizes.│  search models                                           │
  ┃        │  Anthropic                                               │
  ┃        │  ❯ Claude Opus                                   ctrl+1  │
  ┃        │    Claude Sonnet                                 ctrl+2  │
  ┃        │                                                          │
-          │  OpenAI                                                  │
-        le│  …                                                       │ Status ╮
-          │                                                          │        │
-          │   cancel esc                             confirm enter   │        │
+ ┃        │  OpenAI                                                  │
+ ┃        │  …                                                       │
+          │                                                          │
+        le│   cancel esc                             confirm enter   │ Status ╮
           ╰──────────────────────────────────────────────────────────╯        │
+                          │                                                   │
+                          │                                                   │
                           ╰───────────────────────────────────────────────────╯
 
  tab focus · wheel scroll · click to open

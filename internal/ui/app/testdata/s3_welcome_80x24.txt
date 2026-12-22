@@ -1,6 +1,6 @@
-  myagent
-  ───────
-  kit shell · S3 strangler
+ myagent
+ ───────
+ kit shell · S3 strangler
 
 
 
@@ -20,5 +20,5 @@
 
 
 
-  > draft prompt
-    enter to send
+ > draft prompt
+   enter to send

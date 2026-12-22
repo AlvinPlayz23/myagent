@@ -10,16 +10,16 @@
  ┃
  ┃                            ╭──────────────────────────────────────────────────────────╮
  ┃                            │  Select a model                                          │
- ┃                            │                                                          │
  ┃                            │  search models                                           │
- ┃                            │                                                          │
  ┃                            │  Anthropic                                               │
  ┃                            │  ❯ Claude Opus                                   ctrl+1  │
  ┃                            │    Claude Sonnet                                 ctrl+2  │
  ┃                            │                                                          │
  ┃                            │  OpenAI                                                  │
  ┃                            │    GPT-5                                                 │
- ┃                            │  …                                                       │
+ ┃                            │                                                          │
+ ┃                            │  Google                                                  │
+ ┃                            │    Gemini Flash                                          │
  ┃                            │                                                          │
  ┃                            │   cancel esc                             confirm enter   │
  ┃                            ╰──────────────────────────────────────────────────────────╯

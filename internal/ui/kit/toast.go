@@ -34,7 +34,7 @@ const (
 // ToastDuration is the default auto-dismiss timer (§3.0.D: 5000 ms).
 const ToastDuration = 5 * time.Second
 
-// ToastVariant tints the left rail and glyph. It maps 1:1 onto text.feedback
+// ToastVariant tints the semantic glyph. It maps 1:1 onto text.feedback
 // roles, so the toast never invents a color of its own.
 type ToastVariant uint8
 
@@ -265,7 +265,8 @@ func (t *ToastHost) Pointer(x, y int) bool {
 }
 
 // NeedsLayout reports a queue change: a promoted toast can change the surface
-// height without a terminal resize, so Root must re-run the geometry pass.
+// width or action affordance without a terminal resize, so Root must re-run
+// the geometry pass.
 func (t *ToastHost) NeedsLayout() bool { return t.layoutDirty }
 
 // Layout places the content-fit surface top-right inside the anchor (or the
@@ -287,12 +288,11 @@ func (t *ToastHost) Layout(r Rect) {
 		t.SetBounds(Rect{X: r.X, Y: r.Y})
 		return
 	}
-	rows := t.rows(w)
 	t.SetBounds(Rect{
 		X: r.X + bandW - toastRightInset - w,
 		Y: r.Y + toastTopInset,
 		W: w,
-		H: len(rows),
+		H: 1,
 	})
 }
 
@@ -367,59 +367,6 @@ func (t *ToastHost) naturalWidth() int {
 // textWidth is the usable content width inside the horizontal padding.
 func (t *ToastHost) textWidth(surfaceW int) int {
 	return max(1, surfaceW-2*toastPadX)
-}
-
-// toastRowKind selects the row style.
-type toastRowKind uint8
-
-const (
-	toastRowText toastRowKind = iota
-	toastRowTitle
-	toastRowMuted
-	toastRowAction
-)
-
-// toastRow is one painted content line inside the surface.
-type toastRow struct {
-	text string
-	kind toastRowKind
-}
-
-// rows describes the single-line strip. The layout derives the host height
-// from len(rows); it is always one row while a toast is visible.
-func (t *ToastHost) rows(surfaceW int) []toastRow {
-	if t.current == nil {
-		return nil
-	}
-	return []toastRow{{text: t.bodyText(), kind: toastRowText}}
-}
-
-// wrapWords greedily wraps each explicit line to w cells. Long words overflow
-// and are truncated at paint time.
-func wrapWords(s string, w int) []string {
-	if s == "" {
-		return nil
-	}
-	if w <= 0 {
-		return []string{s}
-	}
-	var out []string
-	for _, para := range strings.Split(s, "\n") {
-		line := ""
-		for _, word := range strings.Fields(para) {
-			switch {
-			case line == "":
-				line = word
-			case ansi.StringWidth(line)+1+ansi.StringWidth(word) <= w:
-				line += " " + word
-			default:
-				out = append(out, line)
-				line = word
-			}
-		}
-		out = append(out, line)
-	}
-	return out
 }
 
 // toastTint maps a variant to its feedback text role.

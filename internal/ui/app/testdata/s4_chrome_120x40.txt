@@ -36,4 +36,4 @@
  [ ] ship S4
  > draft prompt
    enter to send
- ~/src/myagent   shell.go
+ ~/src/myagent · shell.go

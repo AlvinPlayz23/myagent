@@ -1,5 +1,5 @@
-info     glyph=◈ rail=#5BC0BE body=#1E1E1E rows=2
-success  glyph=✓ rail=#4EC87E body=#1E1E1E rows=2
-warning  glyph=! rail=#E8A838 body=#1E1E1E rows=2
-error    glyph=✗ rail=#E85454 body=#1E1E1E rows=2
+info     glyph=◈ tint=#5BC0BE body=#141414 rows=1
+success  glyph=✓ tint=#4EC87E body=#141414 rows=1
+warning  glyph=! tint=#E8A838 body=#141414 rows=1
+error    glyph=✗ tint=#E85454 body=#141414 rows=1
 

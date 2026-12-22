@@ -1,18 +1,13 @@
 
 
 
+
  ╭────────────────────────────────────╮
  │  Commands                     esc  │
- │                                    │
- │  Search commands…                  │
- │                                    │
- │  ────────────────────── Suggested  │
+ │  Search commands…       3 results  │
+ │  Suggested                         │
  │  ❯ /models                         │
  │  …                                 │
- │                                    │
- │  ────────────────────────────────  │
  │  Switch model                      │
  │                                    │
- │                                    │
- │  ↑↓ move  ↵ select                 │
  ╰────────────────────────────────────╯

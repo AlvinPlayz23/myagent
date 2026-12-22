@@ -31,9 +31,9 @@ type TabsOpts struct {
 	OnSelect func(string) bool
 }
 
-// Tabs is the horizontal session rail: a 1-row strip of clickable tabs with an
-// active selection surface, a busy glyph, and an unread dot. It clips at the
-// assigned width and never wraps.
+// Tabs is the horizontal session rail: a 1-row strip of clickable tabs with a
+// bold primary active label, a busy glyph, an unread dot, and │ separators. It
+// clips at the assigned width and never wraps.
 //
 // OpenTUI counterpart: <tabselect> row. OpenCode counterpart:
 // component/session-tabs.tsx (the top-bar variant).
