@@ -31,7 +31,7 @@ func newPanelListBody(s *Shell, state tui.KitPickerState) *panelListBody {
 		WidgetBase: kit.NewWidgetBase("kit.panel.list"),
 		shell:      s,
 		list:       kit.NewList(kit.ListOpts{ID: "kit.panel.list.rows", Compact: true}),
-		hint:       state.Hint,
+		hint:       trimPanelHint(state.Hint, panelConfirmLabel(state)),
 	}
 	b.list.OnChoose = func(row kit.ListRow) bool {
 		s.emit(s.host.KitPickerAccept(row.ID))
@@ -44,7 +44,8 @@ func newPanelListBody(s *Shell, state tui.KitPickerState) *panelListBody {
 // apply re-feeds host rows and selection without disturbing an in-flight
 // legacy key sequence.
 func (b *panelListBody) apply(state tui.KitPickerState) {
-	if len(b.list.Rows) != len(state.Items) || b.hint != state.Hint {
+	hint := trimPanelHint(state.Hint, panelConfirmLabel(state))
+	if len(b.list.Rows) != len(state.Items) || b.hint != hint {
 		b.layoutDirty = true
 	}
 	oldDetails := b.details
@@ -61,7 +62,7 @@ func (b *panelListBody) apply(state tui.KitPickerState) {
 		b.layoutDirty = true
 	}
 	b.list.SetRows(panelRows(state.Items))
-	b.hint = state.Hint
+	b.hint = hint
 	b.selectID(state.SelectedID)
 	b.MarkDirty()
 }
@@ -279,7 +280,7 @@ func newPanelInputBody(s *Shell, state tui.KitPickerState) *panelInputBody {
 func (b *panelInputBody) apply(state tui.KitPickerState) {
 	b.input = state.Input
 	b.ph = state.Placeholder
-	b.hint = state.Hint
+	b.hint = trimPanelHint(state.Hint, panelConfirmLabel(state))
 	b.mask = state.Masked
 	b.MarkDirty()
 }
@@ -594,4 +595,44 @@ func panelConfirmLabel(state tui.KitPickerState) string {
 		return state.ConfirmLabel
 	}
 	return "confirm"
+}
+
+// trimPanelHint drops key hints the dialog footer already shows (arrow
+// selection, confirm enter, esc). Substantive summaries such as the scope
+// summary or tools state start with a capital and pass through unchanged.
+func trimPanelHint(hint, confirmLabel string) string {
+	hint = strings.TrimSpace(hint)
+	if hint == "" {
+		return ""
+	}
+	keyHint := strings.HasPrefix(hint, "↑") || strings.HasPrefix(hint, "↓") ||
+		strings.HasPrefix(hint, "enter") || strings.HasPrefix(hint, "esc") ||
+		strings.HasPrefix(hint, "[")
+	if !keyHint {
+		return hint
+	}
+	confirm := strings.ToLower(strings.TrimSpace(confirmLabel))
+	var kept []string
+	for _, seg := range strings.Split(hint, ", ") {
+		seg = strings.TrimSpace(seg)
+		if seg == "" {
+			continue
+		}
+		lower := strings.ToLower(seg)
+		drop := false
+		switch {
+		case (strings.Contains(lower, "select") || strings.Contains(lower, "move")) &&
+			(strings.Contains(lower, "↑") || strings.Contains(lower, "↓")):
+			drop = true
+		case strings.HasPrefix(lower, "enter") && confirm != "" &&
+			(strings.Contains(lower, confirm) || strings.Contains(lower, confirm+"s")):
+			drop = true
+		case lower == "esc" || lower == "esc close" || lower == "esc cancel":
+			drop = true
+		}
+		if !drop {
+			kept = append(kept, seg)
+		}
+	}
+	return strings.Join(kept, " · ")
 }

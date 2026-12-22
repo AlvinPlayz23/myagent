@@ -86,9 +86,9 @@ func TestToolGroupHeaderAndSubrows(t *testing.T) {
 	out := ansi.Strip(tr.render(80))
 	for _, want := range []string{
 		"● Read 3 files, ran 2 commands, ran 1 web search",
-		"├ reading 3 files",
-		"├ running 2 commands",
-		"└ running go release",
+		"  reading 3 files",
+		"  running 2 commands",
+		"  running go release",
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("group output missing %q: %q", want, out)
@@ -125,7 +125,7 @@ func TestPendingJoinsGroupButFailedStaysSeparate(t *testing.T) {
 	out := ansi.Strip(tr.render(80))
 	for _, want := range []string{
 		toolAnimFrames[0] + " Read 2 files, ran 1 command",
-		"└ running $ go test ./...",
+		"  running $ go test ./...",
 		"✗ Ran a command · $ false · error",
 		"boom",
 		"● Read 2 files",
@@ -145,7 +145,7 @@ func TestGroupHeaderSpinsWhilePendingThenSettles(t *testing.T) {
 	if !strings.Contains(first, toolAnimFrames[0]+" Read 1 file, ran 1 command") {
 		t.Fatalf("running group header missing spinner: %q", first)
 	}
-	if !strings.Contains(first, "└ running $ go test ./...") {
+	if !strings.Contains(first, "  running $ go test ./...") {
 		t.Fatalf("live tail missing running subject: %q", first)
 	}
 	tr.advanceAnimations(toolAnimInterval)

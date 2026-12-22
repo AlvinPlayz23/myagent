@@ -159,9 +159,9 @@ func tabTitle(title string) string {
 	return title
 }
 
-// Render paints the rail. The active tab uses the selection surface; busy and
-// unread states use feedback/accent tokens rather than raw colors.
-// OpenCode: active = bg-pulse; busy = spinner frames; unread = fading dot.
+// Render paints the rail. The active tab is bold primary ink without a fill;
+// busy and unread states use feedback/accent tokens rather than raw colors.
+// OpenCode: active = bold label; busy = spinner frames; unread = dot.
 func (t *Tabs) Render(w, h int) string {
 	if !t.Visible || w <= 0 || h <= 0 || len(t.Items) == 0 {
 		return ""
@@ -179,14 +179,12 @@ func (t *Tabs) Render(w, h int) string {
 				continue
 			}
 			active := item.ID == t.Active
-			if active {
-				fillCells(cv, x, 0, min(r.W, w-x), th.Background.Selection.Color())
-			} else if i == t.hover {
+			if !active && i == t.hover {
 				fillCells(cv, x, 0, min(r.W, w-x), th.Background.Raised.High.Color())
 			}
 			fg := th.Text.Muted
 			if active {
-				fg = th.Text.Selection
+				fg = th.Text.Action.Primary
 			}
 			style := lipgloss.NewStyle().Foreground(fg.Color())
 			if active {

@@ -321,8 +321,8 @@ func TestDialogSelectEscClearsThenPops(t *testing.T) {
 
 // --- dialog chrome ---------------------------------------------------------
 
-// TestDialogLayoutBands pins the header/body/footer rects and their 1-row gaps
-// at the 60-cell tier with the 3-cell side inset.
+// TestDialogLayoutBands pins the header/body/footer rects: the body follows
+// the title directly and only the footer keeps a 1-row gap above it.
 func TestDialogLayoutBands(t *testing.T) {
 	d := testDialog("Pick a model", NewText(TextOpts{Content: "body"}))
 	d.Layout(Rect{X: 0, Y: 0, W: 60, H: 14})
@@ -333,7 +333,7 @@ func TestDialogLayoutBands(t *testing.T) {
 		want Rect
 	}{
 		{"header", d.header, Rect{X: 3, Y: 1, W: 54, H: 1}},
-		{"body", d.bodyRect, Rect{X: 3, Y: 3, W: 54, H: 8}},
+		{"body", d.bodyRect, Rect{X: 3, Y: 2, W: 54, H: 9}},
 		{"footer", d.footerRect, Rect{X: 3, Y: 12, W: 54, H: 1}},
 	}
 	for _, tc := range cases {
@@ -523,15 +523,16 @@ func TestDialogSelectMarker(t *testing.T) {
 			sel.setParentHeight(24)
 			sel.Layout(Rect{X: 0, Y: 0, W: 40, H: 10})
 			lines := strings.Split(ansi.Strip(sel.Render(40, 10)), "\n")
-			// Row 0 is the search line, row 1 is blank, row 2 the first group.
-			if !strings.HasPrefix(lines[3], tc.want) {
-				t.Fatalf("selected row = %q, want prefix %q", lines[3], tc.want)
+			// Row 0 is the search line; the list follows directly with the
+			// first group header at row 1 and the selected row at row 2.
+			if !strings.HasPrefix(lines[2], tc.want) {
+				t.Fatalf("selected row = %q, want prefix %q", lines[2], tc.want)
 			}
-			if strings.HasPrefix(lines[4], "❯") {
-				t.Fatalf("unselected row carries a marker: %q", lines[4])
+			if strings.HasPrefix(lines[3], "❯") {
+				t.Fatalf("unselected row carries a marker: %q", lines[3])
 			}
-			if !strings.HasPrefix(lines[2], "Anthropic") {
-				t.Fatalf("category header = %q", lines[2])
+			if !strings.HasPrefix(lines[1], "Anthropic") {
+				t.Fatalf("category header = %q", lines[1])
 			}
 		})
 	}
@@ -544,17 +545,14 @@ func TestDialogSelectSearchSpacing(t *testing.T) {
 	})
 	selectDialog.Layout(Rect{W: 30, H: 4})
 	lines := strings.Split(ansi.Strip(selectDialog.Render(30, 4)), "\n")
-	if len(lines) < 3 {
-		t.Fatalf("rendered dialog has %d rows, want search, gap, and list: %q", len(lines), lines)
+	if len(lines) < 2 {
+		t.Fatalf("rendered dialog has %d rows, want search and list: %q", len(lines), lines)
 	}
 	if got := strings.TrimSpace(lines[0]); got != "Search commands" {
 		t.Fatalf("search placeholder = %q, want plain placeholder", got)
 	}
-	if strings.TrimSpace(lines[1]) != "" {
-		t.Fatalf("search/list gap = %q, want blank row", lines[1])
-	}
-	if !strings.Contains(lines[2], "Help") {
-		t.Fatalf("list row missing after search gap: %q", lines[2])
+	if !strings.Contains(lines[1], "Help") {
+		t.Fatalf("list row missing directly after search: %q", lines[1])
 	}
 }
 
@@ -567,10 +565,10 @@ func TestDialogSelectHeightCap(t *testing.T) {
 	}
 	sel.Layout(Rect{X: 0, Y: 0, W: 30, H: 12})
 	lines := strings.Split(ansi.Strip(sel.Render(30, 12)), "\n")
-	if got := strings.TrimSpace(lines[7]); got != "…" {
+	if got := strings.TrimSpace(lines[6]); got != "…" {
 		t.Fatalf("overflow row = %q, want …", got)
 	}
-	if got := strings.TrimSpace(lines[8]); got != "" {
+	if got := strings.TrimSpace(lines[7]); got != "" {
 		t.Fatalf("row past the cap painted: %q", got)
 	}
 }
@@ -773,10 +771,15 @@ func TestPaletteSearchEmptyAndClear(t *testing.T) {
 	sel.Layout(Rect{W: 70, H: 12})
 	sel.SetQuery("not-a-model")
 	empty := ansi.Strip(sel.Render(70, 12))
-	for _, want := range []string{"No matches found", "0 results", "↑↓ navigate"} {
-		if !strings.Contains(empty, want) {
-			t.Fatalf("empty search missing %q:\n%s", want, empty)
-		}
+	if !strings.Contains(empty, "No matches found") {
+		t.Fatalf("empty search missing message:\n%s", empty)
+	}
+	if strings.Contains(empty, "↑↓ navigate") {
+		t.Fatalf("palette still paints the redundant hint row:\n%s", empty)
+	}
+	sel.SetQuery("")
+	if full := ansi.Strip(sel.Render(70, 12)); !strings.Contains(full, "results") {
+		t.Fatalf("palette search row missing result count:\n%s", full)
 	}
 	sel.Key(tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
 	if sel.Query() != "" {
@@ -864,8 +867,11 @@ func TestCommandSectionDividersStayCompactAndSkipSelection(t *testing.T) {
 	stack.Push(dialog)
 	root := NewRoot(nil, WithDialogs(stack))
 	frame := ansi.Strip(root.Render(120, 40))
-	if !strings.Contains(frame, "─ Suggested") || !strings.Contains(frame, "─ Session") {
-		t.Fatal("quiet divider labels missing")
+	if !strings.Contains(frame, "Suggested") || !strings.Contains(frame, "Session") {
+		t.Fatal("plain section headers missing")
+	}
+	if strings.Contains(frame, "─ Suggested") || strings.Contains(frame, "─ Session") {
+		t.Fatal("section headers still use divider rules")
 	}
 	if len(sel.list.displayLines()) != 4 {
 		t.Fatal("sections should not introduce empty rows")

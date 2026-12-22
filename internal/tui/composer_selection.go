@@ -57,7 +57,7 @@ type composerGeometry struct {
 // renders at the prompt column width.
 func (m *model) composerGeomFor(blockWidth int) composerGeometry {
 	if m.promptStyle == promptBoxed {
-		// One top border row; the first content row is "│ > " before the text.
+		// One top border row; the first content row is "│ ❯ " before the text.
 		return composerGeometry{firstRow: 1, col0: 4}
 	}
 	if m.promptStyle == promptRuled {
@@ -76,7 +76,7 @@ func (m *model) composerGeomFor(blockWidth int) composerGeometry {
 // column and both paddings; the ruled style reserves only the prompt.
 func (m *model) composerTextWidth(blockWidth int) int {
 	if m.promptStyle == promptBoxed {
-		return max(1, blockWidth-8)
+		return max(1, blockWidth-6)
 	}
 	if m.promptStyle == promptRuled {
 		return max(1, blockWidth-ansi.StringWidth(ruledPrompt))

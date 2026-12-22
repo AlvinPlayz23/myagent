@@ -84,10 +84,10 @@ func TestToastWidthCap(t *testing.T) {
 		band int
 		want int
 	}{
-		{120, 15},
-		{80, 15},
-		{65, 15},
-		{40, 15},
+		{120, 14},
+		{80, 14},
+		{65, 14},
+		{40, 14},
 		{20, 14},
 		{16, 10},
 		{14, 8},
@@ -214,7 +214,7 @@ func TestToastHoverPausesTimer(t *testing.T) {
 	host.Layout(Rect{X: 0, Y: 0, W: 80, H: 24})
 	r := host.Bounds()
 
-	if !host.Pointer(r.X+2, r.Y+1) {
+	if !host.Pointer(r.X+2, r.Y) {
 		t.Fatal("pointer enter did not change state")
 	}
 	if !host.Paused() || !host.hover {
@@ -243,13 +243,13 @@ func TestToastMouseMotionAndClickAction(t *testing.T) {
 	host.Layout(Rect{X: 0, Y: 0, W: 80, H: 24})
 	r := host.Bounds()
 
-	if !host.Mouse(tea.MouseMotionMsg{X: r.X + 2, Y: r.Y + 1}, r) {
+	if !host.Mouse(tea.MouseMotionMsg{X: r.X + 2, Y: r.Y}, r) {
 		t.Fatal("motion over toast not consumed")
 	}
 	if !host.Paused() {
 		t.Fatal("motion over toast did not pause")
 	}
-	if !host.Mouse(tea.MouseClickMsg{X: r.X + 2, Y: r.Y + 1, Button: tea.MouseLeft}, r) {
+	if !host.Mouse(tea.MouseClickMsg{X: r.X + 2, Y: r.Y, Button: tea.MouseLeft}, r) {
 		t.Fatal("click on toast not consumed")
 	}
 	if runs != 1 {
@@ -282,22 +282,13 @@ func TestToastVariantTints(t *testing.T) {
 		if got := hexOf(toastTint(th, c.v).Color()); got != c.tint {
 			t.Fatalf("variant %d tint %s, want %s", c.v, got, c.tint)
 		}
-		// The variant is a rendered property: the left rail carries the feedback
-		// color, and the first-row glyph repeats it as a non-color cue.
-		wantBg := hexOf(th.Background.Raised.High.Color())
-		for y := 0; y < r.H; y++ {
-			cell := cv.CellAt(0, y)
-			if cell == nil || cell.Content != "┃" || cell.Style.Fg == nil {
-				t.Fatalf("variant %d rail cell (%d,%d) = %+v", c.v, 0, y, cell)
-			}
-			if got := hexOf(cell.Style.Fg); got != c.tint {
-				t.Fatalf("variant %d rail (%d,%d) = %s, want %s", c.v, 0, y, got, c.tint)
-			}
-			if cell.Style.Bg == nil || hexOf(cell.Style.Bg) != wantBg {
-				t.Fatalf("variant %d rail bg = %v, want %s", c.v, cell.Style.Bg, wantBg)
-			}
+		// The variant is a rendered property: the semantic glyph carries the
+		// feedback color over an opaque, lighter raised strip.
+		wantBg := hexOf(th.Background.Raised.Base.Color())
+		if r.H != 1 {
+			t.Fatalf("variant %d height = %d, want single-line toast", c.v, r.H)
 		}
-		glyph := cv.CellAt(toastRailW+toastPadX, 0)
+		glyph := cv.CellAt(toastPadX, 0)
 		if glyph == nil || glyph.Content != toastGlyph(c.v) || glyph.Style.Fg == nil {
 			t.Fatalf("variant %d glyph cell = %+v", c.v, glyph)
 		}
@@ -307,17 +298,21 @@ func TestToastVariantTints(t *testing.T) {
 		if glyph.Style.Bg == nil || hexOf(glyph.Style.Bg) != wantBg {
 			t.Fatalf("variant %d glyph bg = %v, want %s", c.v, glyph.Style.Bg, wantBg)
 		}
-		body := cv.CellAt(1, 0)
+		bodyX := toastPadX + toastGlyphW + 1
+		body := cv.CellAt(bodyX, 0)
 		if body == nil || body.Style.Bg == nil {
 			t.Fatalf("variant %d body cell = %+v", c.v, body)
 		}
-		if got, want := hexOf(body.Style.Bg), hexOf(th.Background.Raised.High.Color()); got != want {
+		if got, want := hexOf(body.Style.Bg), wantBg; got != want {
 			t.Fatalf("variant %d body bg = %s, want %s", c.v, got, want)
 		}
-		if !hasBold(frame) {
-			t.Fatalf("variant %d title is not bold", c.v)
+		if strings.Contains(ansi.Strip(frame), "┃") {
+			t.Fatalf("variant %d still paints a rail", c.v)
 		}
-		lines = append(lines, fmt.Sprintf("%-8s glyph=%s rail=%s body=%s rows=%d",
+		if hasBold(frame) {
+			t.Fatalf("variant %d title should be calm, not bold", c.v)
+		}
+		lines = append(lines, fmt.Sprintf("%-8s glyph=%s tint=%s body=%s rows=%d",
 			variantName(c.v), toastGlyph(c.v), c.tint, hexOf(body.Style.Bg), r.H))
 	}
 	writeGolden(t, "s2b_toast_variants.txt", strings.Join(lines, "\n")+"\n")
@@ -356,7 +351,7 @@ func TestToastHoverEmphasizesAffordance(t *testing.T) {
 	r := host.Bounds()
 	plain := host.Render(r.W, r.H)
 
-	host.Pointer(r.X+2, r.Y+1)
+	host.Pointer(r.X+2, r.Y)
 	hovered := host.Render(r.W, r.H)
 
 	if ansi.Strip(plain) != ansi.Strip(hovered) {
@@ -398,7 +393,7 @@ func TestToastRootBandLifecycle(t *testing.T) {
 		t.Fatalf("toast not composed into the frame:\n%s", ansi.Strip(frame))
 	}
 	r := host.Bounds()
-	hit, ok := root.Hit(r.X+2, r.Y+1)
+	hit, ok := root.Hit(r.X+2, r.Y)
 	if !ok || hit.Band != BandToasts || hit.ID != "toasts" {
 		t.Fatalf("toast hit = %+v/%v", hit, ok)
 	}

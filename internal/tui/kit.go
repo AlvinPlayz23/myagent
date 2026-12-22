@@ -452,8 +452,9 @@ func (m *model) KitSetComposerWidth(width int) {
 	case promptRuled:
 		// The prompt glyph already reserves the left gutter.
 	case promptBoxed:
-		// Boxed frame copies kimi-code's paddingX: 4 on each side.
-		inner = width - 8
+		// Boxed frame: border + " ❯ " gutter on the left and one pad cell on
+		// the right.
+		inner = width - 6
 	default:
 		inner -= 1 + 2*padding
 	}
@@ -597,8 +598,8 @@ func (m *model) KitFooter() KitFooter {
 }
 
 // footerHint is the line-2 left text: the live activity label while working,
-// the last worked summary after a completed turn, else the transient status,
-// hover link hint, scroll hint, or the default key hint.
+// the transient status, hover link hint, last worked summary, or scroll hint.
+// The footer shows a rotating tip when this returns "".
 func (m *model) footerHint() string {
 	if m.working {
 		label := "Working for " + formatToolDuration(time.Since(m.startedAt))
@@ -619,7 +620,7 @@ func (m *model) footerHint() string {
 	if m.ready && !m.KitShowWelcome() && !m.viewport.AtBottom() {
 		return "↑ scrolled up · ctrl+g for latest"
 	}
-	return "ctrl+p commands · $ skills"
+	return ""
 }
 
 // contextStatus renders the kimi-style context usage string for the footer:
@@ -898,13 +899,11 @@ func (m *model) renderComposerAt(width int) string {
 	return m.paintComposerSelection(rule+"\n"+m.input.View()+"\n"+rule, width)
 }
 
-// renderBoxedComposer draws the kimi-code composer: a rounded border on the
-// top, bottom, and both sides of every content row, with the prompt symbol
-// injected into the first content row at columns 2-3 (col 0 is the border,
-// col 1 a one-cell gap). It copies kimi-code's paddingX: 4 on each side, so
-// the text wraps at width-8. In bash mode (input starts with "!") the prompt
-// symbol is "!", the border turns violet, and the top border carries the
-// " ! shell mode " label when it fits. Focus brightens the border.
+// renderBoxedComposer draws the composer as a single rounded frame with a
+// tight gutter: border, space, prompt glyph, space, text, and one right pad.
+// The prompt glyph is "❯" (or "!" in bash mode, where the border turns violet
+// and the top border carries the " ! shell " label when it fits). Focus
+// brightens the border; the text wraps at width-6.
 func (m *model) renderBoxedComposer(width int) string {
 	w := max(1, width)
 	value := m.input.Value()
@@ -920,7 +919,7 @@ func (m *model) renderBoxedComposer(width int) string {
 	border := lipgloss.NewStyle().Foreground(borderColor)
 
 	dashN := max(0, w-2)
-	const shellLabel = " ! shell mode "
+	const shellLabel = " ! shell "
 	top := ""
 	if bash && ansi.StringWidth(shellLabel) <= dashN {
 		top = border.Render("╭") + m.th.shellMode.Render(shellLabel) +
@@ -930,8 +929,8 @@ func (m *model) renderBoxedComposer(width int) string {
 	}
 	bottom := border.Render("╰" + strings.Repeat("─", dashN) + "╯")
 
-	// paddingX: 4 on both sides; the side borders replace the outer cells.
-	textW := max(1, w-8)
+	// border + " ❯ " gutter + text + one trailing pad cell.
+	textW := max(1, w-6)
 	viewLines := strings.Split(m.input.View(), "\n")
 	lines := make([]string, 0, len(viewLines)+2)
 	lines = append(lines, top)
@@ -945,17 +944,17 @@ func (m *model) renderBoxedComposer(width int) string {
 		}
 		var interior string
 		if i == 0 {
-			sym := ">"
+			sym := "❯"
 			symPaint := m.th.textPrimary
 			if bash {
 				sym = "!"
 				symPaint = m.th.shellMode
 			}
-			// Visible: │ > text ... │ (border, space, symbol, space).
-			interior = " " + symPaint.Render(sym) + " " + line + "   "
+			// Visible: │ ❯ text │ (border, space, glyph, space, text, space).
+			interior = " " + symPaint.Render(sym) + " " + line + " "
 		} else {
-			// Continuation rows keep the four-cell gutter inside the border.
-			interior = "   " + line + "   "
+			// Continuation rows keep the three-cell gutter inside the border.
+			interior = "   " + line + " "
 		}
 		lines = append(lines, border.Render("│")+interior+border.Render("│"))
 	}

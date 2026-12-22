@@ -592,8 +592,8 @@ func TestHomeCentersPromptWithoutUsageRail(t *testing.T) {
 		if s.sidebarW != 0 {
 			t.Fatal("home must not show the session usage rail")
 		}
-		if s.composerR.W > 75 {
-			t.Fatalf("home prompt width = %d, want <=75", s.composerR.W)
+		if want := max(0, size[0]-2); s.composerR.W != want {
+			t.Fatalf("home prompt width = %d, want shared column width %d", s.composerR.W, want)
 		}
 		if delta := size[0] - s.composerR.W - 2*s.composerR.X; delta < 0 || delta > 1 {
 			t.Fatalf("home prompt is not centered: %+v in %d columns", s.composerR, size[0])

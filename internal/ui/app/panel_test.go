@@ -377,10 +377,10 @@ func TestShellDockRowsAboveComposer(t *testing.T) {
 	s.Resize(80, 24)
 	s.Render(80, 24)
 
-	if s.dockH != 4 {
-		t.Fatalf("dock height = %d, want 4", s.dockH)
+	if s.dockH != 3 {
+		t.Fatalf("dock height = %d, want 3", s.dockH)
 	}
-	if got, want := s.dockR, (kit.Rect{X: 1, Y: 18, W: 78, H: 4}); got != want {
+	if got, want := s.dockR, (kit.Rect{X: 1, Y: 19, W: 78, H: 3}); got != want {
 		t.Fatalf("dock rect = %+v, want %+v", got, want)
 	}
 	frame := ansi.Strip(s.Render(80, 24))

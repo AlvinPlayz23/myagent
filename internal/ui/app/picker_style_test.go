@@ -26,8 +26,8 @@ func bgHex(c color.Color) string {
 }
 
 // TestCommandMenuUsesComposerSurface pins the attached completion menu to the
-// kimi-code look: rounded focused border, raised surface inside, and the →
-// pointer with no full-row selection fill.
+// minimal look: a borderless raised popover sharing the composer width, the →
+// pointer with bold primary title, and descriptions column-aligned.
 func TestCommandMenuUsesComposerSurface(t *testing.T) {
 	host := pickerHost()
 	host.picker = tui.KitPickerState{
@@ -45,18 +45,16 @@ func TestCommandMenuUsesComposerSurface(t *testing.T) {
 	if !s.menuOpen || s.menuR.Empty() {
 		t.Fatal("command menu did not open")
 	}
+	if s.menuR.H != 2 {
+		t.Fatalf("menu height = %d, want 2 borderless rows", s.menuR.H)
+	}
 
 	cv := lipgloss.NewCanvas(80, 24)
 	uv.NewStyledString(raw).Draw(cv, uv.Rect(0, 0, 80, 24))
 	th := kit.DefaultTheme()
 	wantSurface := bgHex(th.Background.Raised.Base.Color())
-	wantBorder := bgHex(th.Border.Base.Focused())
-	topLeft := cv.CellAt(s.menuR.X, s.menuR.Y)
-	if topLeft == nil || topLeft.Content != "╭" || bgHex(topLeft.Style.Fg) != wantBorder {
-		t.Fatalf("menu top-left corner = %+v, want rounded border in %s", topLeft, wantBorder)
-	}
-	for y := s.menuR.Y + 1; y < s.menuR.Y+s.menuR.H-1; y++ {
-		for x := s.menuR.X + 1; x < s.menuR.X+s.menuR.W-1; x++ {
+	for y := s.menuR.Y; y < s.menuR.Y+s.menuR.H; y++ {
+		for x := s.menuR.X; x < s.menuR.X+s.menuR.W; x++ {
 			cell := cv.CellAt(x, y)
 			if cell == nil {
 				t.Fatalf("menu cell %d,%d missing", x, y)
@@ -64,10 +62,27 @@ func TestCommandMenuUsesComposerSurface(t *testing.T) {
 			if got := bgHex(cell.Style.Bg); got != wantSurface {
 				t.Fatalf("menu cell %d,%d bg = %q, want %q", x, y, got, wantSurface)
 			}
+			if cell.Content == "╭" || cell.Content == "│" {
+				t.Fatalf("menu cell %d,%d still paints a border: %q", x, y, cell.Content)
+			}
 		}
 	}
-	if plain := ansi.Strip(raw); !strings.Contains(plain, "→ /models") {
+	plain := ansi.Strip(raw)
+	if !strings.Contains(plain, "→ /models") {
 		t.Fatal("selected row is missing the completion → pointer")
+	}
+	// Descriptions share one column across rows.
+	descCol := func(needle string) int {
+		for _, line := range strings.Split(plain, "\n") {
+			if i := strings.Index(line, needle); i >= 0 {
+				return ansi.StringWidth(line[:i])
+			}
+		}
+		return -1
+	}
+	helpCol, modelCol := descCol("Help & shortcuts"), descCol("Switch model")
+	if helpCol < 0 || modelCol < 0 || helpCol != modelCol {
+		t.Fatalf("descriptions are not column-aligned: help=%d model=%d\n%s", helpCol, modelCol, plain)
 	}
 }
 
@@ -231,9 +246,20 @@ func TestComposerPickersAttachToComposer(t *testing.T) {
 				t.Fatalf("menu rect %+v overlaps composer %+v", s.menuR, s.composerR)
 			}
 			assertFrame(t, raw, 80, 24)
+			if s.menuR.W != s.composerR.W {
+				t.Fatalf("menu width = %d, want composer width %d", s.menuR.W, s.composerR.W)
+			}
 			plain := ansi.Strip(raw)
-			if !strings.Contains(plain, "╭") || !strings.Contains(plain, "╰") {
-				t.Fatalf("attached picker is missing its rounded border:\n%s", plain)
+			lines := strings.Split(plain, "\n")
+			for y := s.menuR.Y; y < s.menuR.Y+s.menuR.H && y < len(lines); y++ {
+				row := []rune(lines[y])
+				if s.menuR.X+s.menuR.W > len(row) {
+					continue
+				}
+				seg := string(row[s.menuR.X : s.menuR.X+s.menuR.W])
+				if strings.ContainsAny(seg, "╭╮╰╯") {
+					t.Fatalf("attached picker still paints a border: %q", seg)
+				}
 			}
 		})
 	}

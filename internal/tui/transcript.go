@@ -607,7 +607,7 @@ func (t *transcript) renderBlock(b *block, width int) string {
 		for i, line := range lines {
 			switch {
 			case i == 0:
-				lines[i] = t.th.roleUser.Render(USER_MESSAGE_BULLET) + t.th.roleUser.Render(line)
+				lines[i] = t.th.roleUser.Bold(true).Render(USER_MESSAGE_BULLET) + t.th.roleUser.Render(line)
 			case line != "":
 				lines[i] = MESSAGE_INDENT + t.th.roleUser.Render(line)
 			default:

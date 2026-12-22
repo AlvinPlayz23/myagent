@@ -12,15 +12,16 @@ import (
 	"github.com/AlvinPlayz23/myagent/internal/ui/kit"
 )
 
-// maxCommandMenuRows caps the composer-attached menu: 8 body rows plus the
-// rounded top and bottom borders, matching kimi-code's COMPLETION_MENU_ROWS.
-const maxCommandMenuRows = 10
+// maxCommandMenuRows caps the composer-attached menu rows, matching
+// kimi-code's COMPLETION_MENU_ROWS.
+const maxCommandMenuRows = 8
 
 // commandMenu is the composer-attached picker (kimi-code completion-menu):
-// a rounded-border panel that floats directly above the composer, matching
-// its width. It paints the typed "/" command menu plus the @ file, $ skill,
-// and /effort pickers. Keys stay on the legacy onKey path through the focused
-// composer; the shell only paints rows and forwards clicks/selection.
+// a borderless raised popover that floats directly above the composer and
+// shares its width, with one cell of horizontal pad. It paints the typed "/"
+// command menu plus the @ file, $ skill, and /effort pickers. Keys stay on the
+// legacy onKey path through the focused composer; the shell only paints rows
+// and forwards clicks/selection.
 type commandMenu struct {
 	kit.WidgetBase
 
@@ -50,27 +51,25 @@ func newCommandMenu(s *Shell) *commandMenu {
 	return m
 }
 
-// Layout reserves the rounded border (1 cell each side) and a 1-cell inner
-// pad around the body.
+// Layout assigns the body inside a 1-cell horizontal pad.
 func (m *commandMenu) Layout(r kit.Rect) {
 	m.SetBounds(r)
-	inner := kit.Rect{X: r.X + 2, Y: r.Y + 1, W: max(1, r.W-4), H: max(1, r.H-2)}
+	inner := kit.Rect{X: r.X + 1, Y: r.Y, W: max(1, r.W-2), H: max(1, r.H)}
 	if m.mode == tui.KitPickerSlider {
-		m.slider.Layout(kit.Rect{X: inner.X, Y: inner.Y + 1, W: inner.W, H: min(2, inner.H)})
+		m.slider.Layout(kit.Rect{X: inner.X, Y: inner.Y + 1, W: inner.W, H: min(2, max(0, inner.H-1))})
 		return
 	}
 	m.list.Layout(inner)
 }
 
-// Render paints the rounded primary border, raised surface, and the active
-// body (completion rows or the effort slider).
+// Render paints the raised surface and the active body (completion rows or the
+// effort slider) with no frame.
 func (m *commandMenu) Render(w, h int) string {
-	if w < 4 || h < 3 {
+	if w < 2 || h < 1 {
 		return ""
 	}
 	th := kit.DefaultTheme()
-	border := lipgloss.NewStyle().Foreground(th.Border.Base.Focused())
-	innerW, innerH := max(1, w-4), max(1, h-2)
+	innerW, innerH := max(1, w-2), max(1, h)
 
 	var body string
 	if m.mode == tui.KitPickerSlider {
@@ -81,23 +80,19 @@ func (m *commandMenu) Render(w, h int) string {
 	painted := kit.PaintBlock(body, innerW, innerH, th.Background.Raised.Base)
 	rows := strings.Split(painted, "\n")
 
-	dash := strings.Repeat("─", w-2)
+	pad := lipgloss.NewStyle().Background(th.Background.Raised.Base.Color()).Render(" ")
 	lines := make([]string, 0, h)
-	lines = append(lines, border.Render("╭"+dash+"╮"))
 	for i := 0; i < innerH; i++ {
 		row := ""
 		if i < len(rows) {
 			row = rows[i]
 		}
-		if pad := innerW - ansi.StringWidth(row); pad > 0 {
-			row += strings.Repeat(" ", pad)
+		if n := innerW - ansi.StringWidth(row); n > 0 {
+			row += strings.Repeat(" ", n)
 		}
 		row = ansi.Truncate(row, innerW, "")
-		// Paint the surface behind the inner pad too so the menu stays opaque.
-		pad := lipgloss.NewStyle().Background(th.Background.Raised.Base.Color()).Render(" ")
-		lines = append(lines, border.Render("│")+pad+row+pad+border.Render("│"))
+		lines = append(lines, pad+row+pad)
 	}
-	lines = append(lines, border.Render("╰"+dash+"╯"))
 	return fitBlock(strings.Join(lines, "\n"), w, h)
 }
 
@@ -112,7 +107,7 @@ func (m *commandMenu) renderSliderInner(w, h int) string {
 		lines = append(lines, title)
 	}
 	if h > 2 {
-		lines = append(lines, strings.Split(m.slider.Render(w, 2), "\n")...)
+		lines = append(lines, strings.Split(m.slider.Render(w, min(2, h-1)), "\n")...)
 	}
 	for len(lines) < h-1 {
 		lines = append(lines, "")
@@ -181,7 +176,7 @@ func (s *Shell) syncCommandMenu(state tui.KitPickerState) {
 				s.menu.desc = state.Items[value].Title
 			}
 		}
-		s.menuRows = 2 + 1 + 2 + 1
+		s.menuRows = 4 // title + 2-row slider + description
 	default:
 		rows := make([]kit.ListRow, 0, len(state.Items))
 		for _, item := range state.Items {
@@ -204,7 +199,7 @@ func (s *Shell) syncCommandMenu(state tui.KitPickerState) {
 			}
 		}
 		s.menu.list.MarkDirty()
-		s.menuRows = len(rows) + 2
+		s.menuRows = len(rows)
 	}
 	s.menu.MarkDirty()
 	s.menuSig = sig

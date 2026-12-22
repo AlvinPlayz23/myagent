@@ -103,17 +103,28 @@ func toolGlyph(name string) string { return toolRendererFor(name).icon }
 
 // renderToolGroup renders a contiguous run of tool calls as one summary row in
 // the kimi grammar: "● Read 3 files, ran 2 commands · 1.4s". Balanced density
-// adds one ├/└ subrow per tool kind; expanded groups list every member row
+// adds one indented subrow per tool kind; expanded groups list every member row
 // with its own detail. A live tail row shows what is running now plus elapsed
-// time.
+// time. The marker carries the group outcome: green on success, red on any
+// error, and the spinner while running.
 func (t *transcript) renderToolGroup(group *toolGroup, width int) string {
 	sum := t.summarizeGroup(group)
 	expanded := t.expandedGroups[t.blocks[group.start]]
+	failed := false
+	for i := group.start; i <= group.end && i < len(t.blocks); i++ {
+		if t.blocks[i].toolErr {
+			failed = true
+			break
+		}
+	}
 
 	var sb strings.Builder
-	marker := t.th.muted.Render(STATUS_BULLET)
-	if sum.running {
+	marker := t.th.toolSuccess.Render(STATUS_BULLET)
+	switch {
+	case sum.running:
 		marker = t.th.muted.Render(t.animationGlyph() + " ")
+	case failed:
+		marker = t.th.toolError.Render(FAILURE_MARK)
 	}
 	wrapped := strings.Split(wrapPlain(sum.title, max(1, width-toolContentIndent-2)), "\n")
 	sb.WriteString(marker)
@@ -123,17 +134,15 @@ func (t *transcript) renderToolGroup(group *toolGroup, width int) string {
 		sb.WriteString(t.th.textPrimary.Render(MESSAGE_INDENT + wrapped[i]))
 	}
 
-	// One tree at the message indent, under the two-cell bullet.
+	// One quiet indent column under the bullet; no tree connectors.
 	rowWidth := max(1, width-toolContentIndent-2)
 	if expanded {
-		// Expanded groups list each member row with its own subject + time.
-		// Every member uses ├ so the final └ belongs to the fold hint.
 		for i := group.start; i <= group.end; i++ {
 			sb.WriteByte('\n')
-			sb.WriteString(t.th.muted.Render(MESSAGE_INDENT + "├ " + truncateFlex(t.memberRowLabel(t.blocks[i]), rowWidth, true)))
+			sb.WriteString(t.th.muted.Render(MESSAGE_INDENT + truncateFlex(t.memberRowLabel(t.blocks[i]), rowWidth, true)))
 		}
 		sb.WriteByte('\n')
-		sb.WriteString(t.th.muted.Render(MESSAGE_INDENT + "└ Show less"))
+		sb.WriteString(t.th.muted.Render(MESSAGE_INDENT + "Show less"))
 		return sb.String()
 	}
 
@@ -149,13 +158,9 @@ func (t *transcript) renderToolGroup(group *toolGroup, width int) string {
 			rows = append(rows, bucket)
 		}
 		if len(rows) > 1 {
-			for i, bucket := range rows {
-				leader := "├ "
-				if i == len(rows)-1 {
-					leader = "└ "
-				}
+			for _, bucket := range rows {
 				sb.WriteByte('\n')
-				sb.WriteString(t.th.muted.Render(MESSAGE_INDENT + leader + truncateFlex(bucketLabel(bucket), rowWidth, true)))
+				sb.WriteString(t.th.muted.Render(MESSAGE_INDENT + truncateFlex(bucketLabel(bucket), rowWidth, true)))
 			}
 		}
 	}
@@ -167,7 +172,7 @@ func (t *transcript) renderToolGroup(group *toolGroup, width int) string {
 			tail += " · " + formatToolDuration(toolElapsed(sum.live))
 		}
 		sb.WriteByte('\n')
-		sb.WriteString(t.th.muted.Render(MESSAGE_INDENT + "└ " + truncateFlex(tail, rowWidth, false)))
+		sb.WriteString(t.th.muted.Render(MESSAGE_INDENT + truncateFlex(tail, rowWidth, false)))
 	}
 	return sb.String()
 }

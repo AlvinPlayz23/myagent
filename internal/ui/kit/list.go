@@ -294,81 +294,82 @@ func (l *List) renderRow(idx, w int) string {
 	th := DefaultTheme()
 	cv := lipgloss.NewCanvas(w, 1)
 
-	if row.Header && l.SectionDividers {
-		title := ansi.Truncate(row.Title, w, "")
-		ruleW := w - ansi.StringWidth(title) - 1
-		line := strings.Repeat(" ", max(0, w-ansi.StringWidth(title))) + title
-		if ruleW > 0 {
-			line = strings.Repeat("─", ruleW) + " " + title
-		}
-		drawStyled(cv, 0, 0, w, line, lipgloss.NewStyle().Foreground(th.Text.Muted.Color()))
-		return padCanvas(cv, w, 1)
-	}
 	if row.Header {
-		drawStyled(cv, 0, 0, w, row.Title,
+		// Section headers are plain bold labels; there is no rule/divider row.
+		drawStyled(cv, 0, 0, w, ansi.Truncate(row.Title, w, ""),
 			lipgloss.NewStyle().Bold(true).Foreground(th.Text.Strong.Color()))
 		return padCanvas(cv, w, 1)
 	}
 
 	selected := idx == l.Selected
-	if selected && !l.Completion {
-		bg := th.Background.Action.Primary.Focused()
-		if l.Palette {
-			bg = th.Background.Selection.Color()
-		}
-		fillCells(cv, 0, 0, w, bg)
-	}
 	textFg := th.Text.Base.Color()
 	descFg := th.Text.Muted.Color()
-	bold := false
 	if selected {
-		if l.Completion {
-			// The completion row has no fill behind it, so the "on primary
-			// background" variant (dark chip text) would be invisible. Use the
-			// primary ink itself, bold, per kimi-code's completion selection.
-			textFg = th.Text.Action.Primary.Color()
-			bold = true
-		} else {
-			textFg = th.Text.Action.Primary.Focused()
-			drawText(cv, 0, 0, 1, l.marker(), textFg)
-		}
-		descFg = th.Text.Muted.Color()
+		textFg = th.Text.Action.Primary.Color()
 	}
-	_ = bold
 
 	footerW := ansi.StringWidth(row.Footer)
-	avail := w - 2
-	if footerW > 0 {
-		avail -= footerW + 2
+	rightLimit := w
+	if footerW > 0 && footerW+2 < w {
+		rightLimit = w - footerW - 2
 	}
-	if avail < 1 {
-		avail = 1
+	const titleX = 2
+	titleAvail := max(1, rightLimit-titleX)
+
+	// Completion rows share one description column aligned to the widest name,
+	// clamped so long commands do not push descriptions off-screen.
+	nameW := 0
+	if l.Completion {
+		nameW = l.completionNameWidth()
+		titleAvail = min(titleAvail, nameW)
 	}
-	titleW := ansi.StringWidth(row.Title)
-	title := ansi.Truncate(row.Title, avail, "…")
-	if selected && l.Completion {
+	title := ansi.Truncate(row.Title, titleAvail, "…")
+	if selected {
+		// One calm selection grammar everywhere: pointer + bold primary title.
 		style := lipgloss.NewStyle().Bold(true).Foreground(textFg)
-		if avail > 0 {
-			drawStyled(cv, 0, 0, 1, l.marker(), style)
-		}
-		drawStyled(cv, 2, 0, avail, title, style)
+		drawStyled(cv, 0, 0, 1, l.marker(), style)
+		drawStyled(cv, titleX, 0, titleAvail, title, style)
 	} else {
-		drawText(cv, 2, 0, avail, title, textFg)
+		drawText(cv, titleX, 0, titleAvail, title, textFg)
 	}
-	if !l.Compact && row.Desc != "" && titleW+2 < avail {
-		drawText(cv, 2+titleW+2, 0, avail-titleW-2, row.Desc, descFg)
+	if !l.Compact && row.Desc != "" {
+		descX := titleX + ansi.StringWidth(title) + 2
+		if l.Completion {
+			descX = titleX + nameW + 2
+		}
+		if descX < rightLimit {
+			desc := ansi.Truncate(row.Desc, rightLimit-descX, "…")
+			drawText(cv, descX, 0, rightLimit-descX, desc, descFg)
+		}
 	}
-	if footerW > 0 && footerW < w-2 {
+	if footerW > 0 && footerW+2 < w {
 		fg := th.Text.Muted.Color()
 		if row.Error {
 			fg = th.Text.Feedback.Error.Base.Color()
 		}
-		if selected {
-			fg = textFg
-		}
 		drawText(cv, w-footerW, 0, footerW, row.Footer, fg)
 	}
 	return padCanvas(cv, w, 1)
+}
+
+// completionNameWidth resolves the shared name column for completion rows.
+func (l *List) completionNameWidth() int {
+	w := 0
+	for _, row := range l.Rows {
+		if row.Header {
+			continue
+		}
+		if n := ansi.StringWidth(row.Title); n > w {
+			w = n
+		}
+	}
+	if w < 10 {
+		w = 10
+	}
+	if w > 28 {
+		w = 28
+	}
+	return w
 }
 
 // renderOverflow paints the "…" overflow row at the gutter column.

@@ -178,63 +178,66 @@ func (f *ComposerFooter) Render(w, h int) string {
 		th := DefaultTheme()
 		cv := lipgloss.NewCanvas(w, h)
 
-		// ---- line 1: slots left, rotating tip right ----
+		// ---- line 1: metadata slots left, context usage right ----
 		type slot struct {
 			text  string
 			style lipgloss.Style
-			keep  bool
 		}
+		muted := lipgloss.NewStyle().Foreground(th.Text.Muted.Color())
+		sep := muted.Render(" · ")
 		var slots []slot
 		if p := strings.TrimSpace(f.Profile); p != "" {
 			slots = append(slots, slot{text: p,
 				style: lipgloss.NewStyle().Bold(true).Foreground(th.Text.Action.Primary.Color())})
 		}
 		if f.Model != "" {
-			label := f.Model
-			if f.Effort != "" && f.Effort != "default" {
-				label += " thinking: " + f.Effort
-			}
-			slots = append(slots, slot{text: label,
+			slots = append(slots, slot{text: f.Model,
 				style: lipgloss.NewStyle().Foreground(th.Text.Base.Color())})
 		}
+		if effort := strings.TrimSpace(f.Effort); effort != "" && effort != "default" {
+			slots = append(slots, slot{text: effort, style: muted})
+		}
 		if f.Cwd != "" {
-			slots = append(slots, slot{text: f.Cwd,
-				style: lipgloss.NewStyle().Foreground(th.Text.Muted.Color())})
+			slots = append(slots, slot{text: f.Cwd, style: muted})
 		}
 		if f.Git != "" {
-			slots = append(slots, slot{text: f.Git,
-				style: lipgloss.NewStyle().Foreground(th.Text.Muted.Color())})
+			slots = append(slots, slot{text: f.Git, style: muted})
 		}
 		if f.File != "" {
 			style := lipgloss.NewStyle().Foreground(th.Text.Action.Primary.Color())
 			if f.FilePending {
 				style = lipgloss.NewStyle().Bold(true).Foreground(th.Text.Action.Primary.Color())
 			}
-			slots = append(slots, slot{text: " " + f.File + " ", style: style})
+			slots = append(slots, slot{text: f.File, style: style})
 		}
 		left := ""
 		for i, s := range slots {
 			if i > 0 {
-				left += "  "
+				left += sep
 			}
 			left += s.style.Render(s.text)
 		}
 		leftW := ansi.StringWidth(left)
-		tip := strings.TrimSpace(f.Tip)
-		tipW := ansi.StringWidth(tip)
+		context := strings.TrimSpace(f.Context)
+		contextW := ansi.StringWidth(context)
 		line1 := ""
-		if tip != "" && leftW+2+tipW <= w {
-			pad := w - leftW - tipW
-			line1 = left + strings.Repeat(" ", pad) +
-				lipgloss.NewStyle().Foreground(th.Text.Muted.Color()).Render(tip)
-		} else if leftW <= w {
+		switch {
+		case contextW > 0 && contextW+2 < w:
+			avail := w - contextW - 2
+			if leftW > avail {
+				left = ansi.Truncate(left, avail, "…")
+				leftW = ansi.StringWidth(left)
+			}
+			line1 = left + strings.Repeat(" ", max(1, w-leftW-contextW)) +
+				muted.Render(context)
+		case leftW <= w:
 			line1 = left
-		} else {
+		default:
 			line1 = ansi.Truncate(left, w, "…")
 		}
 		drawCells(cv, line1, 0, 0, w, 1)
 
-		// ---- line 2: hint/activity left, context usage right ----
+		// ---- line 2: loader + hint/activity, else rotating tip ----
 		x := 0
 		switch {
 		case f.Busy && f.Loader == LoaderWave && f.wave != nil:
@@ -251,33 +254,24 @@ func (f *ComposerFooter) Render(w, h int) string {
 				lipgloss.NewStyle().Foreground(th.Text.Action.Primary.Color()))
 			x = 2
 		}
-		context := strings.TrimSpace(f.Context)
-		contextW := ansi.StringWidth(context)
-		if contextW > w {
-			context = ansi.Truncate(context, w, "…")
-			contextW = ansi.StringWidth(context)
-		}
-		rightX := w - contextW
 		hint := strings.TrimSpace(f.Hint)
-		hintW := max(0, rightX-x-1)
+		if hint == "" && !f.Busy {
+			hint = strings.TrimSpace(f.Tip)
+		}
+		hintW := max(0, w-x)
 		if hintW > 0 && hint != "" {
 			shown := ansi.Truncate(hint, hintW, "…")
 			switch {
 			case f.Busy && f.Loader == LoaderShimmer && f.animations:
 				drawShimmer(cv, x, 1, hintW, shown, f.loaderFrame, th)
 			default:
-				style := lipgloss.NewStyle().Foreground(th.Text.Muted.Color())
+				style := muted
 				if f.Busy {
 					style = lipgloss.NewStyle().Bold(true).Foreground(th.Text.Action.Primary.Color())
 				}
-				drawStyled(cv, x, 1, max(0, rightX-x), shown, style)
+				drawStyled(cv, x, 1, hintW, shown, style)
 			}
 		}
-		if contextW > 0 {
-			drawStyled(cv, rightX, 1, contextW, context,
-				lipgloss.NewStyle().Foreground(th.Text.Base.Color()))
-		}
-		_ = leftW
 		return padCanvas(cv, w, h)
 	})
 }

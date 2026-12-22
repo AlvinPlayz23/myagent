@@ -22,8 +22,9 @@ type DockRow struct {
 }
 
 // Dock is the passive band that sits above the composer (kimi-code queue
-// pane): a muted ─ divider, one `  ❯ ` row per entry, and a dim foot hint.
-// Rows are painted, never clicked.
+// pane): one `  ❯ label · text` row per entry and a dim foot hint. There is
+// no divider rule; spacing separates it from the transcript. Rows are painted,
+// never clicked.
 type Dock struct {
 	WidgetBase
 
@@ -50,20 +51,20 @@ func (d *Dock) SetRows(rows []DockRow) {
 // Any reports whether the dock has rows to paint.
 func (d *Dock) Any() bool { return len(d.Rows) > 0 }
 
-// Height returns the row count the shell should reserve: top divider, one row
-// per entry, and the foot hint row.
+// Height returns the row count the shell should reserve: one row per entry
+// plus the foot hint row.
 func (d *Dock) Height() int {
 	if len(d.Rows) == 0 {
 		return 0
 	}
-	return len(d.Rows) + 2
+	return len(d.Rows) + 1
 }
 
 // Layout records the assigned band.
 func (d *Dock) Layout(r Rect) { d.SetBounds(r) }
 
-// Render paints the divider, one row per dock entry, and the foot hint,
-// clipped to the assigned cell block.
+// Render paints one row per dock entry and the foot hint, clipped to the
+// assigned cell block.
 func (d *Dock) Render(w, h int) string {
 	if !d.Visible || w <= 0 || h <= 0 || len(d.Rows) == 0 {
 		return ""
@@ -71,9 +72,7 @@ func (d *Dock) Render(w, h int) string {
 	return d.cache.Render(w, h, d.Rev(), func() string {
 		th := DefaultTheme()
 		lines := make([]string, 0, h)
-		lines = append(lines, lipgloss.NewStyle().Foreground(th.Border.Base.Color()).
-			Render(strings.Repeat("─", w)))
-		for i := 0; i < h-2 && i < len(d.Rows); i++ {
+		for i := 0; i < h-1 && i < len(d.Rows); i++ {
 			lines = append(lines, d.renderRow(d.Rows[i], w))
 		}
 		for len(lines) < h-1 {
@@ -89,10 +88,12 @@ func (d *Dock) Render(w, h int) string {
 		if foot == "" && len(d.Rows) > 0 {
 			foot = "↑ to edit · will send after current task"
 		}
-		if h >= 2 && foot != "" {
-			lines = append(lines, lipgloss.NewStyle().Foreground(th.Text.Muted.Color()).
-				Render("  "+ansi.Truncate(foot, max(1, w-2), "…")))
+		line := ""
+		if foot != "" {
+			line = lipgloss.NewStyle().Foreground(th.Text.Muted.Color()).
+				Render("  " + ansi.Truncate(foot, max(1, w-2), "…"))
 		}
+		lines = append(lines, line)
 		return fitBlock(strings.Join(lines[:min(len(lines), h)], "\n"), w, h)
 	})
 }

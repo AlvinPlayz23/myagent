@@ -508,16 +508,16 @@ func appVersion() string {
 	return "dev"
 }
 
-// renderHomeWordmark renders the kimi-style framed welcome card: a rounded
-// primary border, centered wordmark and hint, and left-aligned info rows
-// (Directory, Session, Model, Version). The card is at most 75 cells wide
-// and centered in the region.
+// renderHomeWordmark renders the borderless home surface: the centered
+// two-tone block wordmark, the hint line, and one compact muted metadata row
+// (cwd · model · session · version). The composer below is the only framed
+// element on the screen; the wordmark floats free in the content column.
 func (m *model) renderHomeWordmark(width, height int) string {
 	if width <= 0 || height <= 0 {
 		return ""
 	}
 	primary := lipgloss.NewStyle().Foreground(m.th.tokens.Text.Action.Primary.Color())
-	label := lipgloss.NewStyle().Bold(true).Foreground(m.th.tokens.Text.Muted.Color())
+	muted := lipgloss.NewStyle().Foreground(m.th.tokens.Text.Muted.Color())
 	session := "new"
 	if m.currentSessionID != nil {
 		if id := m.currentSessionID(); id != "" {
@@ -532,68 +532,34 @@ func (m *model) renderHomeWordmark(width, height int) string {
 	if cwd == "" {
 		cwd = "."
 	}
+	meta := ansi.Truncate(strings.Join([]string{cwd, modelName, session, appVersion()}, " · "), width, "…")
+	hint := ansi.Truncate(m.welcomeHintPlain(), width, "…")
 
 	if width < 24 {
-		title := primary.Bold(true).Render(ansi.Truncate("Welcome to myagent!", width, "…"))
-		hint := m.th.muted.Render(ansi.Truncate("Send /help for help information.", width, "…"))
-		rows := []string{"", centerLine(title, width), centerLine(hint, width)}
+		rows := []string{"", centerLine(primary.Bold(true).Render(ansi.Truncate("Welcome to myagent!", width, "…")), width)}
+		if hint != "" {
+			rows = append(rows, centerLine(muted.Render(ansi.Truncate("Send /help for help information.", width, "…")), width))
+		}
+		rows = append(rows, centerLine(muted.Render(meta), width))
 		for len(rows) < height {
 			rows = append(rows, "")
 		}
 		return strings.Join(rows[:min(len(rows), height)], "\n")
 	}
 
-	cardW := min(width, 75)
-	innerW := max(1, cardW-4)
-	inner := func(s string) string {
-		s = ansi.Truncate(s, innerW, "…")
-		if pad := innerW - ansi.StringWidth(s); pad > 0 {
-			s += strings.Repeat(" ", pad)
-		}
-		return primary.Render("│") + "  " + s + primary.Render("│")
-	}
-	blank := primary.Render("│") + strings.Repeat(" ", cardW-2) + primary.Render("│")
-
-	// Header: the wordmark mark, else a bold heading. Fits inside innerW.
-	mark := m.homeWordmarkRows(innerW, 99)
-	var content []string
-	content = append(content, blank)
-	if len(mark) > 0 {
-		for _, row := range mark {
-			content = append(content, inner(row))
-		}
+	var lines []string
+	if mark := m.homeWordmarkRows(width, 99); len(mark) > 0 {
+		lines = append(lines, mark...)
 	} else {
-		content = append(content, inner(centerLine(primary.Bold(true).Render("Welcome to myagent!"), innerW)))
+		lines = append(lines, centerLine(primary.Bold(true).Render(ansi.Truncate("Welcome to myagent!", width, "…")), width))
 	}
-	hint := ansi.Truncate(m.welcomeHintPlain(), innerW, "…")
 	if hint != "" {
-		content = append(content, blank)
-		content = append(content, inner(centerLine(m.th.muted.Render(hint), innerW)))
+		lines = append(lines, "", centerLine(muted.Render(hint), width))
 	}
-	content = append(content, blank)
-	info := [][2]string{
-		{"Directory: ", cwd},
-		{"Session:   ", session},
-		{"Model:     ", modelName},
-		{"Version:   ", appVersion()},
-	}
-	for _, kv := range info {
-		content = append(content, inner(label.Render(kv[0])+kv[1]))
-	}
-	content = append(content, blank)
+	lines = append(lines, "", centerLine(muted.Render(meta), width))
 
-	lines := make([]string, 0, len(content)+2)
-	lines = append(lines, primary.Render("╭"+strings.Repeat("─", cardW-2)+"╮"))
-	lines = append(lines, content...)
-	lines = append(lines, primary.Render("╰"+strings.Repeat("─", cardW-2)+"╯"))
-
-	// Center the card horizontally in the region and place it in the top third
-	// of the vertical space so the composer stays visually anchored below.
-	x := max(0, (width-cardW)/2)
-	left := strings.Repeat(" ", x)
-	for i, line := range lines {
-		lines[i] = left + line
-	}
+	// Place the block in the top third of the region so the composer stays
+	// visually anchored at the bottom.
 	if len(lines) > height {
 		lines = lines[:height]
 	}

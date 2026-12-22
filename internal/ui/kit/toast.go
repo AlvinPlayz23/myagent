@@ -12,26 +12,22 @@ import (
 	"github.com/AlvinPlayz23/myagent/internal/tui"
 )
 
-// Toast geometry from GOTUI.md §3.0.D: top 1, right 2, width ≤ min(60, w−6).
-// The surface is content-fit up to that cap, so a one-line notice reads as a
-// notification instead of a full-width dialog.
+// Toast geometry from GOTUI.md §3.0.D: top 1, right 2, width ≤ min(44, w−6).
+// The surface is a single-line, content-fit notification strip with one cell
+// of padding on each side and no rail or title card.
 const (
 	toastTopInset   = 1
 	toastRightInset = 2
 	toastMaxWidth   = 44
-	// toastPadX is the body padding inside the left ┃ rail.
+	// toastPadX is the horizontal padding on both sides of the strip.
 	toastPadX = 1
-	// toastRailW is the single variant-tinted accent rail on the left edge.
-	// The card idiom elsewhere uses a left-only heavy border, so the toast does
-	// too; the right edge is the raised surface itself.
-	toastRailW = 1
-	// toastMinWidth is the narrowest renderable surface: one rail, two cells of
-	// padding on each side, and one content cell.
+	// toastMinWidth is the narrowest renderable surface: two pad cells, the
+	// glyph gutter, and one content cell.
 	toastMinWidth = 7
 	// toastMinTextWidth keeps short notices from collapsing into a sliver.
 	// Narrow bands still win: text is clamped to the available surface.
 	toastMinTextWidth = 12
-	// toastGlyphW is the width reserved for the variant glyph in the first row.
+	// toastGlyphW is the width reserved for the variant glyph.
 	toastGlyphW = 1
 )
 
@@ -315,44 +311,62 @@ func (t *ToastHost) width(bandW int) int {
 		return 0
 	}
 	cap = min(cap, avail)
-	textCap := max(1, cap-toastRailW-2*toastPadX)
+	textCap := max(1, cap-2*toastPadX)
 	textW := max(t.naturalWidth(), toastMinTextWidth)
 	textW = min(textW, textCap)
-	w := textW + toastRailW + 2*toastPadX
+	w := textW + 2*toastPadX
 	if w < toastMinWidth {
 		return 0
 	}
 	return w
 }
 
-// naturalWidth is the width the content would like before wrapping: the widest
-// title/message line, the action affordance, and the queue counter. Title and
-// message rows share the glyph gutter, so their widest line gets the prefix.
+// bodyText joins the title and message onto the single toast line.
+func (t *ToastHost) bodyText() string {
+	if t.current == nil {
+		return ""
+	}
+	clean := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	title, msg := clean(t.current.Title), clean(t.current.Message)
+	switch {
+	case title != "" && msg != "":
+		return title + " · " + msg
+	case title != "":
+		return title
+	default:
+		return msg
+	}
+}
+
+// queueSuffix is the inline "+N more" counter.
+func (t *ToastHost) queueSuffix() string {
+	if n := len(t.queue); n > 0 {
+		return fmt.Sprintf(" · +%d more", n)
+	}
+	return ""
+}
+
+// naturalWidth is the width the single line would like before truncation: the
+// glyph gutter, title/message, queue counter, and action affordance.
 func (t *ToastHost) naturalWidth() int {
 	if t.current == nil {
 		return 0
 	}
-	body := ansi.StringWidth(t.current.Title)
-	for _, line := range strings.Split(t.current.Message, "\n") {
-		body = max(body, ansi.StringWidth(line))
+	body := t.bodyText()
+	width := 0
+	if body != "" {
+		width = toastGlyphW + 1 + ansi.StringWidth(body)
 	}
-	if body > 0 {
-		body += toastGlyphW + 1
-	}
-	width := body
+	width += ansi.StringWidth(t.queueSuffix())
 	if label := t.actionLabel(); label != "" {
-		width = max(width, ansi.StringWidth(label))
-	}
-	if n := len(t.queue); n > 0 {
-		// The counter shares the glyph gutter with title/message rows.
-		width = max(width, ansi.StringWidth(fmt.Sprintf("+%d more", n))+toastGlyphW+1)
+		width += 2 + ansi.StringWidth(label)
 	}
 	return width
 }
 
-// textWidth is the usable content width inside the rail and horizontal padding.
+// textWidth is the usable content width inside the horizontal padding.
 func (t *ToastHost) textWidth(surfaceW int) int {
-	return max(1, surfaceW-toastRailW-2*toastPadX)
+	return max(1, surfaceW-2*toastPadX)
 }
 
 // toastRowKind selects the row style.
@@ -371,38 +385,13 @@ type toastRow struct {
 	kind toastRowKind
 }
 
-// rows lays out the content: an optional bold title, the word-wrapped message,
-// the muted "+N more" counter, and the trailing action affordance. Title and
-// message rows share the glyph gutter; there is no blank spacer row, because
-// the raised background and padding already separate the toast from the app.
+// rows describes the single-line strip. The layout derives the host height
+// from len(rows); it is always one row while a toast is visible.
 func (t *ToastHost) rows(surfaceW int) []toastRow {
 	if t.current == nil {
 		return nil
 	}
-	tw := t.textWidth(surfaceW)
-	textW := tw
-	if t.current.Title != "" || t.current.Message != "" {
-		// The first content row carries the variant glyph; every title/message
-		// row aligns under the text that follows it.
-		textW = max(1, tw-toastGlyphW-1)
-	}
-	var rows []toastRow
-	if t.current.Title != "" {
-		rows = append(rows, toastRow{text: t.current.Title, kind: toastRowTitle})
-	}
-	for _, line := range wrapWords(t.current.Message, textW) {
-		rows = append(rows, toastRow{text: line, kind: toastRowText})
-	}
-	if n := len(t.queue); n > 0 {
-		rows = append(rows, toastRow{text: fmt.Sprintf("+%d more", n), kind: toastRowMuted})
-	}
-	if label := t.actionLabel(); label != "" && t.actionFits(surfaceW) {
-		rows = append(rows, toastRow{text: label, kind: toastRowAction})
-	}
-	if len(rows) == 0 {
-		rows = append(rows, toastRow{})
-	}
-	return rows
+	return []toastRow{{text: t.bodyText(), kind: toastRowText}}
 }
 
 // wrapWords greedily wraps each explicit line to w cells. Long words overflow
@@ -433,7 +422,7 @@ func wrapWords(s string, w int) []string {
 	return out
 }
 
-// toastTint maps a variant to its feedback border role.
+// toastTint maps a variant to its feedback text role.
 func toastTint(th Theme, v ToastVariant) tui.Token {
 	switch v {
 	case ToastSuccess:
@@ -471,16 +460,20 @@ func (t *ToastHost) actionLabel() string {
 	return "› " + t.current.Action.Label
 }
 
-// actionFits reports whether the affordance can be painted inside the content
-// column. A click must not run an action the user cannot see.
+// actionFits reports whether the affordance can be painted beside the body.
+// A click must not run an action the user cannot see.
 func (t *ToastHost) actionFits(surfaceW int) bool {
 	label := t.actionLabel()
-	return label != "" && ansi.StringWidth(label) <= t.textWidth(surfaceW)
+	if label == "" {
+		return false
+	}
+	bodyW := max(1, t.textWidth(surfaceW)-toastGlyphW-1)
+	return ansi.StringWidth(label)+2 < bodyW
 }
 
-// Render paints the compact raised strip: the variant-tinted left rail, the
-// glyph + message/counter rows, and the right-aligned "› action" row. There
-// are no blank padding rows above or below the content.
+// Render paints the compact single-line raised strip: the semantic glyph, the
+// title/message (truncated with an ellipsis), the muted queue counter, and the
+// right-aligned "› action" affordance. No rail, no bold title card.
 func (t *ToastHost) Render(w, h int) string {
 	if !t.Visible || t.current == nil || w < toastMinWidth || h < 1 {
 		return ""
@@ -488,55 +481,43 @@ func (t *ToastHost) Render(w, h int) string {
 	return t.cache.Render(w, h, t.Rev(), func() string {
 		th := DefaultTheme()
 		tint := toastTint(th, t.current.Variant)
+		bg := th.Background.Raised.Base
 		cv := lipgloss.NewCanvas(w, h)
-		fillRect(cv, 0, 0, w, h, th.Background.Raised.High)
-		// Paint the rail and glyph with the surface behind them. putGlyph
-		// replaces the cell and drops its background, which would punch a
-		// terminal-default rectangle through the raised surface.
+		fillRect(cv, 0, 0, w, h, bg)
 		glyphStyle := lipgloss.NewStyle().
 			Foreground(tint.Color()).
-			Background(th.Background.Raised.High.Color())
-		for y := 0; y < h; y++ {
-			drawStyled(cv, 0, y, toastRailW, "┃", glyphStyle)
-		}
+			Background(bg.Color())
+		drawStyled(cv, toastPadX, 0, toastGlyphW, toastGlyph(t.current.Variant), glyphStyle)
 
-		rows := t.rows(w)
-		x := toastRailW + toastPadX
-		tw := t.textWidth(w)
-		hasGlyph := len(rows) > 0 && rows[0].text != "" && rows[0].kind != toastRowAction
-		if hasGlyph {
-			drawStyled(cv, x, 0, toastGlyphW, toastGlyph(t.current.Variant), glyphStyle)
+		bodyX := toastPadX + toastGlyphW + 1
+		bodyW := max(1, w-toastPadX-bodyX)
+		action := t.actionLabel()
+		actionW := 0
+		if t.actionFits(w) {
+			actionW = ansi.StringWidth(action)
+			bodyW = max(1, bodyW-actionW-2)
 		}
-
-		for i, row := range rows {
-			if row.text == "" {
-				continue
+		bodyStyle := lipgloss.NewStyle().Foreground(th.Text.Base.Color())
+		muted := lipgloss.NewStyle().Foreground(th.Text.Muted.Color())
+		text := t.bodyText()
+		if suffix := t.queueSuffix(); suffix != "" {
+			suffixW := ansi.StringWidth(suffix)
+			if suffixW >= bodyW {
+				suffix, suffixW = "", 0
 			}
-			if row.kind == toastRowAction {
-				aw := ansi.StringWidth(row.text)
-				style := lipgloss.NewStyle().Foreground(th.Text.Muted.Color())
-				if t.hover && t.Animations {
-					style = lipgloss.NewStyle().Bold(true).
-						Foreground(th.Text.Action.Primary.Color())
-				}
-				drawStyled(cv, x+tw-aw, i, aw, row.text, style)
-				continue
+			shown := ansi.Truncate(text, bodyW-suffixW, "…")
+			drawStyled(cv, bodyX, 0, bodyW, shown, bodyStyle)
+			drawStyled(cv, bodyX+ansi.StringWidth(shown), 0, suffixW, suffix, muted)
+		} else {
+			drawStyled(cv, bodyX, 0, bodyW, text, bodyStyle)
+		}
+		if actionW > 0 {
+			style := muted
+			if t.hover && t.Animations {
+				style = lipgloss.NewStyle().Bold(true).
+					Foreground(th.Text.Action.Primary.Color())
 			}
-			var style lipgloss.Style
-			switch row.kind {
-			case toastRowTitle:
-				style = lipgloss.NewStyle().Bold(true).Foreground(th.Text.Base.Color())
-			case toastRowMuted:
-				style = lipgloss.NewStyle().Foreground(th.Text.Muted.Color())
-			default:
-				style = lipgloss.NewStyle().Foreground(th.Text.Base.Color())
-			}
-			tx, avail := x, tw
-			if hasGlyph {
-				tx = x + toastGlyphW + 1
-				avail = max(1, tw-toastGlyphW-1)
-			}
-			drawStyled(cv, tx, i, avail, row.text, style)
+			drawStyled(cv, w-toastPadX-actionW, 0, actionW, action, style)
 		}
 		return padCanvas(cv, w, h)
 	})

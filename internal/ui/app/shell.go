@@ -591,12 +591,8 @@ func (m shellMetrics) inset() int {
 	return tui.CHROME_GUTTER
 }
 
-func (m shellMetrics) promptWidth(welcome bool) int {
-	w := max(0, m.mainW-2*m.inset())
-	if welcome {
-		return min(75, w)
-	}
-	return w
+func (m shellMetrics) promptWidth(bool) int {
+	return max(0, m.mainW-2*m.inset())
 }
 
 func (s *Shell) measure(w, h int) shellMetrics {

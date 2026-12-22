@@ -574,7 +574,7 @@ func (l *DialogLayout) DialogHeight(width, availH int) int {
 	}
 	h := pad.Top + pad.Bottom + body
 	if l.Title != "" {
-		h += 2 // header row + 1-row gap
+		h += 1 // header row; body follows directly
 	}
 	if l.Footer != nil && WidgetVisible(l.Footer) {
 		h += 2 // gap + footer row
@@ -601,7 +601,7 @@ func (l *DialogLayout) Layout(r Rect) {
 	y := l.inner.Y
 	if l.Title != "" {
 		l.header = Rect{X: l.inner.X, Y: y, W: l.inner.W, H: 1}
-		y += 2
+		y++
 	}
 	bottom := l.inner.Y + l.inner.H
 	bodyEnd := bottom
@@ -1060,16 +1060,15 @@ func (s *DialogSelect) SelectedID() string {
 	return ""
 }
 
-// PreferredHeight is the height this body wants for the dialog sizing pass.
+// PreferredHeight is the height this body wants for the dialog sizing pass:
+// search row, visible list lines, and optional details with no spacer rows.
 func (s *DialogSelect) PreferredHeight(_, maxH int) int {
 	capRows := s.capRows()
 	if capRows == 0 {
 		capRows = max(1, maxH/2-6)
 	}
-	if s.Palette {
-		return 4 + s.detailHeight() + min(max(1, len(s.list.displayLines())), capRows)
-	}
-	return 2 + s.detailHeight() + min(len(s.filteredRows()), capRows)
+	rows := min(len(s.list.displayLines()), capRows)
+	return 1 + s.detailHeight() + max(1, rows)
 }
 
 // filteredRows returns the currently rendered rows (headers included).
@@ -1108,7 +1107,7 @@ func (s *DialogSelect) detailHeight() int {
 	return 0
 }
 
-// Layout puts the search row at the top and the capped list below.
+// Layout puts the search row at the top with the capped list directly below.
 func (s *DialogSelect) Layout(r Rect) {
 	s.layoutDirty = false
 	s.SetBounds(r)
@@ -1116,19 +1115,16 @@ func (s *DialogSelect) Layout(r Rect) {
 		return
 	}
 	capRows := s.capRows()
-	avail := max(0, r.H-2)
-	if s.Palette {
-		avail = max(0, avail-2)
-	}
-	avail = max(0, avail-s.detailHeight())
+	avail := max(0, r.H-1-s.detailHeight())
 	if capRows > 0 && avail > capRows {
 		avail = capRows
 	}
 	s.list.MaxRows = capRows
-	s.list.Layout(Rect{X: r.X, Y: r.Y + 2, W: r.W, H: avail})
+	s.list.Layout(Rect{X: r.X, Y: r.Y + 1, W: r.W, H: avail})
 }
 
-// Render paints the search field and the list.
+// Render paints the search field and the list. Palette results are shown as a
+// right-aligned count on the search row instead of a separate hint row.
 func (s *DialogSelect) Render(w, h int) string {
 	if !s.Visible || w <= 0 || h <= 0 {
 		return ""
@@ -1136,55 +1132,56 @@ func (s *DialogSelect) Render(w, h int) string {
 	return s.cache.Render(w, h, subtreeRev(s), func() string {
 		th := DefaultTheme()
 		cv := lipgloss.NewCanvas(w, h)
-		if string(s.query) == "" {
-			label := s.Placeholder
-			if label == "" {
-				label = "Search"
-			}
-			drawStyled(cv, 0, 0, w, label,
-				lipgloss.NewStyle().Foreground(th.Text.Muted.Color()))
-		} else {
-			query := s.Query()
-			if width := ansi.StringWidth(query); width > w {
-				query = "…" + ansi.TruncateLeft(query, width-w+1, "")
-			}
-			drawStyled(cv, 0, 0, w, query,
-				lipgloss.NewStyle().Foreground(th.Text.Base.Color()))
-		}
-		drawWidget(cv, s.list, s.list.Bounds(), s.Bounds())
-		if s.Details && h >= 8 {
-			if row, ok := s.list.SelectedRow(); ok {
-				drawCells(cv, RenderMenuDetails(row.Desc, w, s.detailHeight()), 0, h-1-s.detailHeight(), w, s.detailHeight())
-			}
-		}
+		count := 0
 		if s.Palette {
-			count := 0
 			for _, row := range s.list.Rows {
 				if !row.Header {
 					count++
 				}
 			}
-			if count == 0 && h > 2 {
-				message := "No items available"
-				if s.Query() != "" {
-					message = "No matches found"
-				}
-				drawText(cv, 0, 2, w, message, th.Text.Muted.Color())
+		}
+		countText := ""
+		if s.Palette && count > 0 {
+			countText = strconv.Itoa(count) + " results"
+			if count == 1 {
+				countText = "1 result"
 			}
-			if h >= 4 {
-				hint := "↑↓ navigate  enter select"
-				if w < 48 {
-					hint = "↑↓ move  ↵ select"
-				}
-				drawText(cv, 0, h-1, w, hint, th.Text.Muted.Color())
-				countText := strconv.Itoa(count) + " results"
-				if count == 1 {
-					countText = "1 result"
-				}
-				if w > len(hint)+len(countText)+2 {
-					drawText(cv, w-len(countText), h-1, len(countText), countText, th.Text.Muted.Color())
-				}
+		}
+		searchW := w
+		countW := ansi.StringWidth(countText)
+		if countW > 0 && countW+2 < w {
+			searchW = w - countW - 2
+		}
+		if string(s.query) == "" {
+			label := s.Placeholder
+			if label == "" {
+				label = "Search"
 			}
+			drawStyled(cv, 0, 0, searchW, ansi.Truncate(label, searchW, "…"),
+				lipgloss.NewStyle().Foreground(th.Text.Muted.Color()))
+		} else {
+			query := s.Query()
+			if width := ansi.StringWidth(query); width > searchW {
+				query = "…" + ansi.TruncateLeft(query, width-searchW+1, "")
+			}
+			drawStyled(cv, 0, 0, searchW, query,
+				lipgloss.NewStyle().Foreground(th.Text.Base.Color()))
+		}
+		if countW > 0 && countW+2 < w {
+			drawText(cv, w-countW, 0, countW, countText, th.Text.Muted.Color())
+		}
+		drawWidget(cv, s.list, s.list.Bounds(), s.Bounds())
+		if s.Details && h > s.detailHeight() {
+			if row, ok := s.list.SelectedRow(); ok {
+				drawCells(cv, RenderMenuDetails(row.Desc, w, s.detailHeight()), 0, h-s.detailHeight(), w, s.detailHeight())
+			}
+		}
+		if s.Palette && count == 0 && h > 1 {
+			message := "No items available"
+			if s.Query() != "" {
+				message = "No matches found"
+			}
+			drawText(cv, 0, 1, w, message, th.Text.Muted.Color())
 		}
 		return padCanvas(cv, w, h)
 	})
