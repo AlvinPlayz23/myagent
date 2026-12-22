@@ -772,7 +772,9 @@ and theme tokens are unchanged; dialogs keep their rounded blue border.
   composer width with a 1-cell horizontal pad; `→` pointer + bold primary
   title, no row fill; descriptions align in a shared name column clamped
   10–28 cells; 8-row cap; `/effort` slider is 4 rows (title, 2-row rail,
-  description).
+  description). `/models` uses the same attached menu, with the composer as
+  its search field (` search models ` top label, `Search models…` placeholder,
+  live filtering, and an Esc footer hint).
 - **Lists and dialogs**: unified selection everywhere is pointer (`❯`, or `→`
   in completion) + bold primary title with no full-row fill. Headers are plain
   bold strong labels (no `────` rules; blank group separators are still

@@ -132,13 +132,14 @@ type KitNotice struct {
 }
 
 // KitPickerMode selects the dialog body the shell should build. Select keeps
-// the S4 fuzzy DialogSelect; the other modes render host-authoritative list,
-// input, or confirm bodies whose keys all round-trip through KitKey.
+// the S4 fuzzy DialogSelect (the Ctrl+P command palette); the other modes
+// render host-authoritative list, input, or confirm bodies whose keys all
+// round-trip through KitKey.
 type KitPickerMode uint8
 
 const (
-	// KitPickerSelect is the zero value so the S4 models/commands projection
-	// keeps its existing shell path without an explicit assignment.
+	// KitPickerSelect is the zero value so the Ctrl+P command palette keeps
+	// its existing shell path without an explicit assignment.
 	KitPickerSelect KitPickerMode = iota
 	KitPickerList
 	KitPickerInput
@@ -178,7 +179,8 @@ type KitPickerState struct {
 	// Hint is the muted secondary line/instruction.
 	Hint string
 	// Inline marks a panel the shell should paint inline above the composer
-	// (the typed "/" command menu) instead of as a modal dialog (ctrl+p).
+	// (the typed "/" command menu, /models, @ files, $ skills, /effort)
+	// instead of as a modal dialog (Ctrl+P and the other panels).
 	Inline bool
 	// Footer labels. Empty values fall back to cancel/confirm/enter.
 	ConfirmLabel string
@@ -611,6 +613,9 @@ func (m *model) footerHint() string {
 	if s := strings.TrimSpace(m.statusMsg); s != "" {
 		return s
 	}
+	if m.models.active {
+		return "type to filter · ↑/↓ select · enter choose · esc close"
+	}
 	if m.hoverHint != "" {
 		return m.hoverHint
 	}
@@ -902,12 +907,15 @@ func (m *model) renderComposerAt(width int) string {
 // renderBoxedComposer draws the composer as a single rounded frame with a
 // tight gutter: border, space, prompt glyph, space, text, and one right pad.
 // The prompt glyph is "❯" (or "!" in bash mode, where the border turns violet
-// and the top border carries the " ! shell " label when it fits). Focus
-// brightens the border; the text wraps at width-6.
+// and the top border carries the " ! shell " label when it fits). While the
+// model picker is open the composer is its search field: the top border reads
+// " search models " and the text filters the attached menu. Focus brightens
+// the border; the text wraps at width-6.
 func (m *model) renderBoxedComposer(width int) string {
 	w := max(1, width)
 	value := m.input.Value()
-	bash := strings.HasPrefix(value, "!")
+	searching := m.models.active
+	bash := !searching && strings.HasPrefix(value, "!")
 
 	borderColor := m.th.tokens.Border.Base.Color()
 	if m.composerFocused {
@@ -920,11 +928,16 @@ func (m *model) renderBoxedComposer(width int) string {
 
 	dashN := max(0, w-2)
 	const shellLabel = " ! shell "
+	const searchLabel = " search models "
 	top := ""
-	if bash && ansi.StringWidth(shellLabel) <= dashN {
+	switch {
+	case searching && ansi.StringWidth(searchLabel) <= dashN:
+		top = border.Render("╭") + m.th.muted.Render(searchLabel) +
+			border.Render(strings.Repeat("─", dashN-ansi.StringWidth(searchLabel))+"╮")
+	case bash && ansi.StringWidth(shellLabel) <= dashN:
 		top = border.Render("╭") + m.th.shellMode.Render(shellLabel) +
 			border.Render(strings.Repeat("─", dashN-ansi.StringWidth(shellLabel))+"╮")
-	} else {
+	default:
 		top = border.Render("╭" + strings.Repeat("─", dashN) + "╮")
 	}
 	bottom := border.Render("╰" + strings.Repeat("─", dashN) + "╯")

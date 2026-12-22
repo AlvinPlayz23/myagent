@@ -2,12 +2,15 @@
 
 
 
- ╭────────────────────────────────────╮
- │  Select a model               esc  │
- │  Search models…         3 results  │
- │    alpha                       8k  │
- │  ❯ beta          ✓ current · 200k  │
- │  …                                 │
- │  p/b                               │
- │                                    │
- ╰────────────────────────────────────╯
+
+
+
+
+
+
+
+
+
+    alpha       p/a                 8k
+  → beta        p/b   ✓ current · 200k
+    gamma       q/c

@@ -144,10 +144,13 @@ done h:mm` as the hint, and retries show the retry detail.
   focus brightens the border. Bash mode swaps the glyph to `!`, the border to
   violet, and adds a ` ! shell ` top-border label.
 - Default `textW = width - 6`.
-- Completion pickers (`/commands`, `@files`, `$skills`, `/effort`) float
-  directly above the composer as a borderless raised popover sharing the
+- Completion pickers (`/commands`, `/models`, `@files`, `$skills`, `/effort`)
+  float directly above the composer as a borderless raised popover sharing the
   composer width, with one cell of horizontal pad, max 8 rows, and a 4-row
   effort slider (title, 2-row rail, selected description).
+- `/models` uses the composer as its search field: the top border reads
+  ` search models `, the placeholder is `Search models…`, typed text filters
+  the attached rows, and Esc restores the normal prompt.
 - Queued prompts sit above with `  ❯ label · text` rows and a muted foot hint
   (`↑ to edit · will send after current task`); no divider rule.
 - Paste placeholders `[paste #1 +120 lines]`, inline skill tokens highlighted.

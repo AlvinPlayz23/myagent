@@ -816,10 +816,15 @@ type model struct {
 	toastQueue     []string
 }
 
+const (
+	composerPlaceholder    = "Ask anything…"
+	modelSearchPlaceholder = "Search models…"
+)
+
 // newModel constructs the root model.
 func newModel(ctx context.Context, r *runner, q *msgQueue, th *theme, md *mdRenderer, modelID, cwd string, newSession ...func() error) *model {
 	ta := textarea.New()
-	ta.Placeholder = "Ask anything…"
+	ta.Placeholder = composerPlaceholder
 	ta.ShowLineNumbers = false
 	ta.SetHeight(defaultComposerHeight)
 	ta.Focus()
@@ -970,6 +975,17 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.keyInput, cmd = m.keyInput.Update(msg)
 			return m, cmd
 		}
+		if m.models.active {
+			previous := m.input.Value()
+			var cmd tea.Cmd
+			m.input, cmd = m.input.Update(msg)
+			if m.input.Value() != previous {
+				m.models.query = m.input.Value()
+				m.models.filter()
+			}
+			m.updateLayout()
+			return m, cmd
+		}
 		previous := m.input.Value()
 		var cmd tea.Cmd
 		m.input, cmd = m.input.Update(msg)
@@ -1007,6 +1023,12 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.payload.text != "" {
 			m.input.InsertString(msg.payload.text)
 			m.historyIndex = -1
+			if m.models.active {
+				m.models.query = m.input.Value()
+				m.models.filter()
+				m.updateLayout()
+				return m, nil
+			}
 			// Pasted text is content, not a picker query; handle native
 			// clipboard insertion like tea.PasteMsg. A pasted trailing $name
 			// or @path must not reopen pickers, which would make Enter insert
@@ -1403,21 +1425,22 @@ func (m *model) onKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		case "enter":
 			return m.selectPickedModel()
 		case "esc":
-			m.models.close()
+			m.closeModelSearch()
 			m.statusMsg = "Model selection cancelled."
 			m.updateLayout()
-		case "backspace":
-			if len(m.models.query) > 0 {
-				m.models.query = m.models.query[:len(m.models.query)-1]
-				m.models.filter()
-				m.updateLayout()
-			}
 		default:
-			if k.Text != "" {
-				m.models.query += k.Text
+			// The composer is the search field: let it handle text edits
+			// (including backspace and cursor movement), then filter from its
+			// value so the menu and the visible query never diverge.
+			previous := m.input.Value()
+			var cmd tea.Cmd
+			m.input, cmd = m.input.Update(k)
+			if m.input.Value() != previous {
+				m.models.query = m.input.Value()
 				m.models.filter()
 				m.updateLayout()
 			}
+			return m, cmd
 		}
 		return m, nil
 	}
@@ -3014,6 +3037,26 @@ func (m *model) saveProviderKey() (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// openModelSearch shows the attached model menu and turns the composer into
+// its search field: the query is the editable composer text, with a matching
+// placeholder and top-border label.
+func (m *model) openModelSearch(items []modelcatalog.Model, query string) {
+	m.models.open(items, query)
+	m.input.Placeholder = modelSearchPlaceholder
+	m.input.SetValue(query)
+	m.kitComposerRev++
+}
+
+// closeModelSearch dismisses the attached model menu and restores the normal
+// prompt placeholder and an empty composer.
+func (m *model) closeModelSearch() {
+	m.models.close()
+	m.input.Reset()
+	m.input.Placeholder = composerPlaceholder
+	m.historyIndex = -1
+	m.kitComposerRev++
+}
+
 func (m *model) openModelPicker(query string) (tea.Model, tea.Cmd) {
 	if m.availableModels == nil || m.selectModel == nil {
 		m.statusMsg = "Model selection is unavailable."
@@ -3025,7 +3068,7 @@ func (m *model) openModelPicker(query string) (tea.Model, tea.Cmd) {
 		// run, or an endpoint models.dev does not know). Open the picker
 		// anyway and populate it from the provider's live /v1/models listing.
 		if cmd := m.discoverActiveProviderModels(); cmd != nil {
-			m.models.open(items, query)
+			m.openModelSearch(items, query)
 			m.statusMsg = "Catalog unavailable; discovering models from the provider…"
 			m.updateLayout()
 			return m, cmd
@@ -3041,7 +3084,9 @@ func (m *model) openModelPicker(query string) (tea.Model, tea.Cmd) {
 		}
 	}
 	cmd := m.discoverActiveProviderModels()
-	m.models.open(items, query)
+	// The composer doubles as the filter field for the attached menu, the
+	// same way it does for the typed "/" and "@" pickers.
+	m.openModelSearch(items, query)
 	m.statusMsg = "Search models, use up/down, enter selects, esc cancels."
 	if m.kit != nil {
 		m.statusMsg = ""
@@ -3092,7 +3137,7 @@ func (m *model) applyModel(item modelcatalog.Model) (tea.Model, tea.Cmd) {
 		m.runner.setEffort("")
 	}
 	m.modelID = item.Ref()
-	m.models.close()
+	m.closeModelSearch()
 	m.statusMsg = "Model set to " + item.Ref() + "."
 	m.updateLayout()
 	return m, nil

@@ -64,10 +64,11 @@ has changed.
   scroll up. Use Page Up and Page Down to browse, or Ctrl+G to jump back to the
   latest output.
 - **Find actions from the prompt.** Type `/` for inline suggestions or press
-  **Ctrl+P** to search commands. Open `/models` to switch models or
-  `/customize` to change startup art, composer style (Boxed, Ruled, or Classic),
-  tool display density (Compact, Balanced, or Detailed), and theme. The composer
-  stays pinned to the bottom of the screen.
+  **Ctrl+P** to search commands. Open `/models` to switch models (the selector
+  opens above the composer and filters as you type) or `/customize` to change
+  startup art, composer style (Boxed, Ruled, or Classic), tool display density
+  (Compact, Balanced, or Detailed), and theme. The composer stays pinned to the
+  bottom of the screen.
 - **See what’s queued.** Image attachments and follow-up messages appear above
   the composer. Short dialogs prioritize the selected choice over optional help.
 

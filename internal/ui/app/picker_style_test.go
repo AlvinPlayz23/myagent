@@ -86,6 +86,27 @@ func TestCommandMenuUsesComposerSurface(t *testing.T) {
 	}
 }
 
+// TestModelMenuClickChoosesRow pins the inline model menu's mouse contract:
+// clicking any row sends its id to the host instead of only repainting the
+// local list.
+func TestModelMenuClickChoosesRow(t *testing.T) {
+	host := pickerHost()
+	host.picker.Mode = tui.KitPickerList
+	host.picker.Inline = true
+	s := newTestShell(host)
+	s.Sync()
+	s.Render(80, 24)
+	if !s.menuOpen || s.menuR.H < 3 {
+		t.Fatalf("menu = open %v rect %+v", s.menuOpen, s.menuR)
+	}
+	if !s.Mouse(tea.MouseClickMsg{X: s.menuR.X + 4, Y: s.menuR.Y + 2, Button: tea.MouseLeft}) {
+		t.Fatal("menu row click was not handled")
+	}
+	if host.accepted != "q/c" {
+		t.Fatalf("accepted = %q, want clicked row q/c", host.accepted)
+	}
+}
+
 func TestPickerPaletteFrames(t *testing.T) {
 	for _, kind := range []string{"models", "commands"} {
 		for _, size := range [][2]int{{120, 40}, {80, 24}, {40, 18}} {
@@ -98,6 +119,9 @@ func TestPickerPaletteFrames(t *testing.T) {
 						{ID: "/tools", Title: "/tools", Desc: "Choose enabled tools", Group: "Tools & interface"},
 					}}
 				} else {
+					// /models is a composer-attached menu, not a modal palette.
+					host.picker.Mode = tui.KitPickerList
+					host.picker.Inline = true
 					host.picker.Placeholder = "Search models…"
 					host.picker.Items[1].Footer = "✓ current · 200k"
 				}
@@ -109,8 +133,9 @@ func TestPickerPaletteFrames(t *testing.T) {
 					if !s.pickerOpen || !s.dialogs.Modal() {
 						t.Fatal("ctrl+p command palette did not open a modal")
 					}
-				} else if s.pickerLayout == nil || s.pickerLayout.Footer != nil {
-					t.Fatal("palette should not show confirm/cancel buttons")
+				} else if !s.menuOpen || s.pickerOpen || s.dialogs.Modal() {
+					t.Fatalf("models = menu %v picker %v modal %v; want inline menu",
+						s.menuOpen, s.pickerOpen, s.dialogs.Modal())
 				}
 				plain := trimLines(ansi.Strip(raw))
 				if kind == "commands" {
@@ -119,8 +144,15 @@ func TestPickerPaletteFrames(t *testing.T) {
 							t.Errorf("command palette missing %q:\n%s", want, plain)
 						}
 					}
-				} else if !strings.Contains(plain, "results") && size[0] >= 80 {
-					t.Fatal("missing results count")
+				} else {
+					for _, want := range []string{"alpha", "→ beta", "✓ current"} {
+						if !strings.Contains(plain, want) {
+							t.Errorf("inline model menu missing %q:\n%s", want, plain)
+						}
+					}
+					if strings.Contains(plain, "results") {
+						t.Errorf("inline model menu painted the dialog result count:\n%s", plain)
+					}
 				}
 				path := filepath.Join("testdata", fmt.Sprintf("picker_%s_%dx%d.txt", kind, size[0], size[1]))
 				if os.Getenv("UPDATE_GOLDENS") == "1" {
@@ -220,6 +252,11 @@ func TestComposerPickersAttachToComposer(t *testing.T) {
 			SelectedID: "main.go", Items: []tui.KitPickerItem{{ID: "main.go", Title: "main.go"}}}},
 		{"skills", tui.KitPickerState{Kind: "skills", Mode: tui.KitPickerList, Inline: true,
 			SelectedID: "review", Items: []tui.KitPickerItem{{ID: "review", Title: "$review", Desc: "review the diff"}}}},
+		{"models", tui.KitPickerState{Kind: "models", Mode: tui.KitPickerList, Inline: true,
+			SelectedID: "local/sonnet", Items: []tui.KitPickerItem{
+				{ID: "local/sonnet", Title: "Sonnet · local/sonnet", Desc: "local/sonnet", Group: "Local", Footer: "← current · 200k"},
+				{ID: "local/opus", Title: "Opus · local/opus", Desc: "local/opus", Group: "Local"},
+			}}},
 		{"effort", tui.KitPickerState{Kind: "effort", Mode: tui.KitPickerSlider, Inline: true,
 			Title: "Reasoning effort", SelectedID: "2",
 			Items: []tui.KitPickerItem{

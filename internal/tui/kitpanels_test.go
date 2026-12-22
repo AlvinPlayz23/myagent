@@ -190,6 +190,73 @@ func TestKitPanelProjections(t *testing.T) {
 	})
 }
 
+// TestModelPickerSearchUsesComposer pins /models to the same interaction as
+// the "/" and "@" menus: the composer is the search field (query text,
+// placeholder, and hint) and the attached menu only paints the filtered rows.
+func TestModelPickerSearchUsesComposer(t *testing.T) {
+	m := newPanelModel()
+	m.onResize(80, 24)
+	m.availableModels = func() []modelcatalog.Model {
+		return []modelcatalog.Model{
+			{Provider: "local", ID: "sonnet", Name: "Sonnet"},
+			{Provider: "local", ID: "opus", Name: "Opus"},
+		}
+	}
+	m.selectModel = func(string, string) (llm.Provider, llm.Model, error) { return nil, llm.Model{}, nil }
+	m.openModelPicker("")
+	if !m.models.active || m.input.Value() != "" || m.input.Placeholder != modelSearchPlaceholder {
+		t.Fatalf("open = active %v input %q placeholder %q", m.models.active, m.input.Value(), m.input.Placeholder)
+	}
+	m.statusMsg = ""
+	if hint := m.footerHint(); !strings.Contains(hint, "type to filter") {
+		t.Fatalf("footer hint = %q, want search controls", hint)
+	}
+	m.onKey(tea.KeyPressMsg{Code: 'o', Text: "o"})
+	m.onKey(tea.KeyPressMsg{Code: 'p', Text: "p"})
+	if m.input.Value() != "op" || m.models.query != "op" {
+		t.Fatalf("filter = input %q query %q, want op/op", m.input.Value(), m.models.query)
+	}
+	if len(m.models.matched) != 1 || m.models.items[m.models.matched[0]].ID != "opus" {
+		t.Fatalf("matched = %+v, want only opus", m.models.matched)
+	}
+	m.onKey(tea.KeyPressMsg(tea.Key{Code: tea.KeyBackspace}))
+	if m.input.Value() != "o" || m.models.query != "o" {
+		t.Fatalf("backspace = input %q query %q, want o/o", m.input.Value(), m.models.query)
+	}
+	m.KitPickerCancel()
+	if m.models.active || m.input.Value() != "" || m.input.Placeholder != composerPlaceholder {
+		t.Fatalf("cancel = active %v input %q placeholder %q", m.models.active, m.input.Value(), m.input.Placeholder)
+	}
+}
+
+// TestModelSearchComposerChrome pins the visible search affordance: the
+// composer border is labelled, the empty field shows the search placeholder,
+// typed text replaces it, and Esc restores the normal prompt.
+func TestModelSearchComposerChrome(t *testing.T) {
+	m := newPanelModel()
+	m.onResize(80, 24)
+	m.KitSetComposerWidth(80)
+	m.availableModels = func() []modelcatalog.Model {
+		return []modelcatalog.Model{{Provider: "local", ID: "sonnet", Name: "Sonnet"}}
+	}
+	m.selectModel = func(string, string) (llm.Provider, llm.Model, error) { return nil, llm.Model{}, nil }
+	m.openModelPicker("")
+	frame := ansi.Strip(m.renderComposerAt(80))
+	if !strings.Contains(frame, "search models") || !strings.Contains(frame, "Search models…") {
+		t.Fatalf("search composer missing label/placeholder:\n%s", frame)
+	}
+	m.onKey(tea.KeyPressMsg{Code: 's', Text: "s"})
+	frame = ansi.Strip(m.renderComposerAt(80))
+	if strings.Contains(frame, "Search models…") || !strings.Contains(frame, "s") {
+		t.Fatalf("typed filter not shown in composer:\n%s", frame)
+	}
+	m.onKey(tea.KeyPressMsg{Code: tea.KeyEsc})
+	frame = ansi.Strip(m.renderComposerAt(80))
+	if strings.Contains(frame, "search models") || !strings.Contains(frame, "Ask anything…") {
+		t.Fatalf("Esc did not restore the prompt composer:\n%s", frame)
+	}
+}
+
 // TestKitPickerAcceptSelectsThenActivates covers the click contract: a click
 // that lands on a non-selected row only moves the cursor; clicking the already
 // selected row runs the legacy Enter action.

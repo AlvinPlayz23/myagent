@@ -82,13 +82,16 @@ func TestKitPickerProjectsModelsAndCommands(t *testing.T) {
 	if !active || state.Kind != "models" {
 		t.Fatalf("model picker = %+v active=%v", state, active)
 	}
+	if state.Mode != KitPickerList || !state.Inline {
+		t.Fatalf("model picker mode/inline = %v/%v, want composer-attached list", state.Mode, state.Inline)
+	}
 	if state.Query != "al" || state.SelectedID != "p/a" {
 		t.Fatalf("query/selection = %q/%q, want al/p/a", state.Query, state.SelectedID)
 	}
-	if len(state.Items) != 2 {
-		t.Fatalf("items = %d, want 2", len(state.Items))
+	if len(state.Items) != 1 {
+		t.Fatalf("items = %d, want 1 filtered row", len(state.Items))
 	}
-	if state.Items[0].ID != "p/a" || state.Items[0].Title != "Alpha · p/a" ||
+	if state.Items[0].ID != "p/a" || state.Items[0].Title != "Alpha" || state.Items[0].Desc != "p/a" ||
 		state.Items[0].Group != "P" || state.Items[0].Footer != "128k" {
 		t.Fatalf("first model projection = %+v", state.Items[0])
 	}

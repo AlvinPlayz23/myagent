@@ -19,9 +19,10 @@ func (s *Shell) syncPicker() {
 		s.closeCommandMenu()
 		return
 	}
-	// Inline pickers attach to the composer: the typed "/" command menu plus
-	// the @ file, $ skill, and /effort pickers. Ctrl+P and the other panels
-	// keep their modal dialogs. Both paths close the other surface.
+	// Inline pickers attach to the composer: the typed "/" command menu, the
+	// /models selector, and the @ file, $ skill, and /effort pickers. Ctrl+P
+	// and the other panels keep their modal dialogs. Both paths close the
+	// other surface.
 	if state.Inline {
 		s.closePicker()
 		s.closePanel()
@@ -93,7 +94,7 @@ func (s *Shell) openPicker(state tui.KitPickerState, sig string) {
 		return true
 	}
 	var footer *kit.DialogFooter
-	if state.Kind != "commands" && state.Kind != "models" {
+	if state.Kind != "commands" {
 		footer = kit.NewDialogFooter(
 			kit.DialogButton{Label: "cancel", Key: "esc", Action: func() bool {
 				s.cancelPicker()

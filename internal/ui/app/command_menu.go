@@ -19,9 +19,9 @@ const maxCommandMenuRows = 8
 // commandMenu is the composer-attached picker (kimi-code completion-menu):
 // a borderless raised popover that floats directly above the composer and
 // shares its width, with one cell of horizontal pad. It paints the typed "/"
-// command menu plus the @ file, $ skill, and /effort pickers. Keys stay on the
-// legacy onKey path through the focused composer; the shell only paints rows
-// and forwards clicks/selection.
+// command menu, the /models selector, and the @ file, $ skill, and /effort
+// pickers. Keys stay on the legacy onKey path through the focused composer;
+// the shell only paints rows and forwards clicks/selection.
 type commandMenu struct {
 	kit.WidgetBase
 
@@ -188,6 +188,9 @@ func (s *Shell) syncCommandMenu(state tui.KitPickerState) {
 				Header: item.Header,
 			})
 		}
+		// A model row is a direct choice: a click goes through KitPickerAccept,
+		// which still selects first when the host cursor is on another row.
+		s.menu.list.Palette = state.Kind == "models"
 		s.menu.list.SetRows(rows)
 		if state.SelectedID != "" {
 			for i, row := range rows {

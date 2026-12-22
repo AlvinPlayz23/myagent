@@ -94,23 +94,26 @@ func (m *model) KitPicker() (KitPickerState, bool) {
 }
 
 func (m *model) kitModelPicker() KitPickerState {
-	state := KitPickerState{Kind: "models", Mode: KitPickerSelect, Title: "Select a model", Placeholder: "Search models…", Query: m.models.query}
+	// Models use the composer-attached menu, like the typed "/" and "@"
+	// pickers: the composer stays the filter input and the list floats above
+	// it instead of taking over the screen as a modal dialog.
+	state := KitPickerState{Kind: "models", Mode: KitPickerList, Inline: true, Title: "Select a model", Placeholder: "Search models…", Query: m.models.query}
 	if item, ok := m.models.selected(); ok {
 		state.SelectedID = item.Ref()
 	}
-	for _, item := range m.models.items {
+	// The attached menu has no search field of its own: the composer holds the
+	// query and modelPicker.matched is already filtered, like the "/" and "@"
+	// menus.
+	for _, index := range m.models.matched {
+		item := m.models.items[index]
 		title := strings.TrimSpace(item.Name)
 		if title == "" {
 			title = item.ID
 		}
-		// Show the provider-qualified ref on the row itself: the same model
+		// The description carries the provider-qualified ref: the same model
 		// (e.g. GPT-5) is reachable directly and via OpenRouter, and the
-		// group header alone cannot tell those rows apart. The details pane
-		// still carries the ref for the selected row.
+		// attached menu has no group-header column to tell those rows apart.
 		ref := item.Ref()
-		if title != ref {
-			title += " · " + ref
-		}
 		desc := ref
 		group := item.ProviderName
 		if group == "" {
@@ -689,7 +692,7 @@ func (m *model) KitPickerCancel() tea.Cmd {
 		m.statusMsg = "Resume cancelled."
 		m.updateLayout()
 	case "models":
-		m.models.close()
+		m.closeModelSearch()
 		m.statusMsg = "Model selection cancelled."
 		m.updateLayout()
 	case "effort":
